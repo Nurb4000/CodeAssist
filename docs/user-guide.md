@@ -428,7 +428,7 @@ D4 follow-up behavior:
 
 - **PTY output streaming**: active PTY output is broadcast as `pty_output` websocket events and rendered in the chat UI as live PTY panels.
 - **PTY restart persistence**: PTY session metadata and output buffers are persisted to `data/pty_sessions.json` (and `data/pty_buffers/`). Live PTY processes cannot be resumed after a CodeAssist server restart; recovered entries are marked as lost on restart and their saved buffer metadata is listed.
-- **Worktree-aware sessions**: sessions can be bound to a workspace/worktree path inside the configured workspace. New sessions can select a worktree from the sidebar selector; sessions expose `workspace` via session REST APIs. The active WebSocket session can also change workspace with a `set_workspace` message when idle.
+- **Worktree-aware sessions**: sessions can be bound to a workspace/worktree path inside the configured workspace. The sidebar selector lists git worktrees and is used when creating a new session; click the **WS** button on an existing session row to bind that session to the currently selected path (or back to **Default workspace**). The server rejects paths outside the configured workspace, persists the choice, and — for the active idle session — sends `set_workspace` over WebSocket so the running agent and workspace-scoped tools use the new path immediately. If the socket is not connected, the choice is saved and applies after reconnect.
 
 The existing `process` tool remains available for simpler background process management.
 
