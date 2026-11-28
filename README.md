@@ -373,6 +373,37 @@ codeassist acp --workspace ~/Projects/myapp
 For a screen-by-screen walkthrough of the chat, Admin, Knowledge Base, and Tool Manager interfaces,
 see [`docs/user-guide.md`](docs/user-guide.md).
 
+### Per-message Diff and Revert here
+
+Every turn that has been saved to the session shows two action buttons on its message bubble: **Diff**
+and **Revert here**. They let you inspect what a turn changed and roll back a conversation without losing
+history.
+
+**Diff** — see exactly what a single turn changed.
+
+- Click **Diff** on any assistant or user message to open a modal listing the file changes recorded for
+  that turn: file path, action (create/edit/delete), size, and a content preview.
+- Use it to audit an agent's work before trusting it ("what files did this touch?"), to find which turn
+  introduced a regression, or to confirm it didn't modify files you didn't expect.
+- It only shows changes that were recorded as file snapshots for that message. If a turn made no file
+  changes (or none were snapshotted), the modal reports "No file snapshot diff recorded."
+
+**Revert here** — cut everything after a known-good point, reversibly.
+
+- Click **Revert here** on the last message where things were still good. Messages at/after that boundary
+  are hidden from your view *and* excluded from the agent's context (so it stops building on bad
+  assumptions), but nothing is deleted yet — this is a non-destructive boundary.
+- A revert bar appears at the top of the session with two options:
+  - **Commit revert** — permanently remove the reverted messages. This also pushes them onto a **Redo**
+    stack, so you can bring them back if you over-cleared.
+  - **Clear revert** — drop the boundary and keep all messages intact.
+- Good for when an agent goes off track across several turns: stage the boundary at the last good point,
+  then continue fresh from a clean context.
+
+> **Caveat:** staging or committing a revert while a turn is running is rejected (the endpoints return a
+> 409). Deleting rows mid-turn would strand the in-flight agent's tool calls on a stale snapshot, so wait
+> for the current turn to finish before reverting.
+
 ## What it does
 
 - **Chat with an AI** that can read, write, and edit your code
