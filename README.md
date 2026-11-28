@@ -492,7 +492,7 @@ min_confidence = 0.7           # Threshold for auto-creation
 
 ### Custom Tools
 
-You can create custom Python tools in `runtime/custom_tools/`:
+You can create custom Python tools in `runtime/custom_tools/`. A project can hold at most 10 custom tools — delete unused ones first.
 
 ```python
 # runtime/custom_tools/my_tool.py
