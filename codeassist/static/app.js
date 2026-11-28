@@ -773,7 +773,7 @@ async function setSessionWorkspace(sessionId) {
     try {
         await api('PATCH', `/api/sessions/${sessionId}`, payload);
         await loadSessions();
-        if (sessionId === currentSessionId && ws && ws.readyState === WebSocket.OPEN && wsAuthenticated) {
+        if (sessionId === currentSessionId && ws && ws.readyState === WebSocket.OPEN && wsConnected) {
             ws.send(JSON.stringify({ type: 'set_workspace', workspace: workspace || null }));
         } else if (sessionId === currentSessionId) {
             showStatus('Workspace saved; reconnect session to apply runtime workspace.', 'info');
