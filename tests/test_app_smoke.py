@@ -974,8 +974,8 @@ def test_user_message_queued_not_rejected_while_turn_running(live_client, monkey
         assert second_ran, f"queued message never ran; saw {seen_prompts}"
 
 
-def test_ws_protocol_v2_declares_delivery_modes(live_client):
-    """v2 clients get an explicit capability frame before any turn starts, and
+def test_ws_protocol_v3_declares_delivery_modes(live_client):
+    """v3 clients get an explicit capability frame before any turn starts, and
     an unknown delivery mode is rejected instead of silently changing semantics.
     """
     import uuid
@@ -984,7 +984,7 @@ def test_ws_protocol_v2_declares_delivery_modes(live_client):
     with live_client.websocket_connect(f"/ws/{sid}") as ws:
         frame = _receive_json(ws)
         assert frame.get("type") == "protocol", frame
-        assert frame.get("version") == 2, frame
+        assert frame.get("version") == 3, frame
         assert frame.get("delivery") == ["queue", "steer"], frame
 
         ws.send_json({
@@ -999,6 +999,37 @@ def test_ws_protocol_v2_declares_delivery_modes(live_client):
                 error = data
                 break
         assert error and "Unknown delivery" in error["message"], error
+
+
+def test_turn_idle_is_emitted_after_the_final_turn(live_client, monkeypatch):
+    """Deferred controls need a server-authoritative idle boundary.
+
+    `done` is emitted from inside the agent loop, before turn_state is cleared,
+    so the UI must not flush queued session/agent/revert actions on it. The
+    explicit `turn_idle` frame is the safe point.
+    """
+    import uuid
+
+    import codeassist.llm as llm_mod
+    from codeassist.llm import Finish, TextDelta, Usage
+
+    async def _stream(self, messages, tools=None):
+        yield TextDelta("idle-probe")
+        yield Finish("stop", usage=Usage(prompt_tokens=1, completion_tokens=1))
+
+    monkeypatch.setattr(llm_mod.LLMClient, "stream", _stream)
+
+    sid = f"turn-idle-{uuid.uuid4()}"
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "user_message", "content": "hello"})
+        types = []
+        for _ in range(30):
+            data = _receive_json(ws)
+            types.append(data.get("type"))
+            if data.get("type") == "turn_idle":
+                break
+        assert "done" in types, types
+        assert types[-1] == "turn_idle", types
 
 
 def test_explicit_queue_followup_runs_after_the_current_turn(live_client, monkeypatch):

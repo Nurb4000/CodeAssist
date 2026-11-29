@@ -55,7 +55,9 @@ tests/
 └── test_integration.py         # End-to-end tests (TBD)
 ```
 
-**730 Python tests + 15 frontend tests** across all modules.
+Python and frontend (Node) tests live here; run the project suite through
+`test_runner` (default target) for current counts. Avoid hand-maintaining totals
+in documentation.
 
 ## Frontend Tests
 
@@ -66,13 +68,14 @@ substituted; no app logic is re-implemented.
 
 ```bash
 npm install        # once; installs jsdom (the only dependency)
-npm test           # node --test tests/js/
-npm run test:watch
 ```
 
-`pytest` runs the same suite through `tests/test_frontend_js.py`, so
-`pytest tests/` remains the single entry point. Those tests **skip** (rather than
-fail) when npm or `node_modules` is absent, keeping a bare checkout working.
+Run the project suite through the `test_runner` tool with its default target.
+Per project steering, do not invoke `pytest` or `npm test` directly for suite
+runs; `test_runner` reports which target produced the result and never masks a
+remote failure with a local rerun. The frontend tests are also wrapped by
+`tests/test_frontend_js.py` and **skip** (rather than fail) when npm or
+`node_modules` is absent, keeping a bare checkout working.
 
 ## Running Specific Tests
 

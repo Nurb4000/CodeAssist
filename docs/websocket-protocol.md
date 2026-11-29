@@ -184,3 +184,72 @@ start a new turn after Stop.
 4. Agent sends `done` → agent idle, client may send next `user_message`
 5. Client may send `cancel` to interrupt processing at any time
 6. `undo` removes the last assistant turn; `rollback` removes all messages after a specific point
+
+---
+
+## Worker endpoint (read-only first slice)
+
+**Endpoint:** `ws://<host>:<port>/ws/worker/<session_id>`
+
+This is a separate WebSocket route from the chat `/ws/<session_id>` route and is
+declared **before** it so the chat path cannot capture `/ws/worker/...`. It is
+intended for the `codeassist-worker` daemon, which executes tools on the local
+workstation of the user who selected that session. Worker sockets are **not**
+added to the chat broadcast set: they neither receive nor emit chat events.
+
+### Worker authentication
+
+The endpoint is disabled unless `server.worker_token` is configured. When it is
+blank, every connection is rejected. When configured, the daemon must send the
+token in the HTTP upgrade header only:
+
+```
+Authorization: Bearer <server.worker_token>
+```
+
+The token is compared as UTF-8 bytes with `hmac.compare_digest`. `server.password`
+is never accepted here, and a token in the query string is never read. Missing,
+blank or failed authentication closes the socket with code **4001**. The session
+must already exist; unknown session ids are closed with **1008** without ever
+creating a session (the worker does not call `Session.get_or_create`).
+
+### Worker protocol version
+
+Worker frames use **version 1** and are JSON text objects only (binary frames
+are rejected). The daemon sends `register` first and must receive `registered`
+before sending any tool result. All frames are capped at **1 MiB**, each request
+times out after **60 s**, and at most **4** requests may be in flight per
+session binding. Duplicate or unknown `request_id`s in `result`/`error` frames
+are ignored.
+
+### Frames
+
+```jsonc
+// Daemon -> server, immediately after connecting
+{"type": "register", "protocol": 1, "workspace": "/home/dev/myproject"}
+
+// Server -> daemon, acknowledgement (the binding is now active)
+{"type": "registered", "protocol": 1, "session_id": "...",
+ "workspace": "/home/dev/myproject", "tools": ["read", "glob", "grep"]}
+
+// Server -> daemon: one read-only tool call, with the same argument object
+// shape the local tool expects
+{"type": "execute", "request_id": "abc123", "tool": "read",
+ "arguments": {"file_path": "/home/dev/myproject/src/main.py"}}
+
+// Daemon -> server: ToolResult(output, error)
+{"type": "result", "request_id": "abc123", "output": "1: ...", "error": false}
+
+// Either direction: protocol/transport failure for a request_id
+{"type": "error", "request_id": "abc123", "message": "worker request timed out"}
+```
+
+Paths sent in `arguments` are validated against the workspace announced in
+`register` on both sides; symlink and `..` escapes are rejected with an error
+result. The remote allowlist is exactly `read`, `glob` and `grep` — no
+write/shell/git/pty/browser/MCP/codemode execution crosses the wire. Agent
+permission rules and confirmation prompts still run on the server before an
+`execute` frame is sent. While a worker is bound, those three tools are served
+only by that worker: a timeout, disconnect or error is returned to the model as
+an error result, never silently retried against the server filesystem. Tools
+outside the allowlist keep running locally (they are not remotely executed).

@@ -9,11 +9,13 @@ This module provides:
 - LLM usage tracking
 """
 
+import hashlib
 import json
 import logging
 import sqlite3
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 from .session import get_db
 
@@ -106,6 +108,29 @@ def _message_search_terms(query: str, max_terms: int = 20) -> list[str]:
 def _fts_match_expression(terms: list[str]) -> str:
     """Quote terms so FTS5 syntax in user input is treated as literal text."""
     return " ".join('"' + term.replace('"', '""') + '"' for term in terms)
+
+
+def hash_file_bytes(content: bytes) -> str:
+    """Content hash used consistently by capture, restore and verification."""
+    return hashlib.sha256(content).hexdigest()
+
+
+def resolve_restore_path(file_path: str, workspace: Path) -> Path:
+    """Resolve a stored tool path inside ``workspace`` and validate containment.
+
+    Stored paths may be absolute or relative to the session workspace. Relative
+    paths are anchored at the workspace (never at the client's cwd); absolute
+    paths are accepted only when the existing security helper says they stay
+    inside it. Raises ``WorkspaceViolationError`` for escapes or invalid paths.
+    """
+    from .tools.security import validate_path
+
+    if not isinstance(file_path, str) or not file_path.strip():
+        raise ValueError("file_path must be a non-empty string")
+    candidate = Path(file_path).expanduser()
+    if not candidate.is_absolute():
+        candidate = Path(workspace).expanduser().resolve() / candidate
+    return validate_path(str(candidate), Path(workspace))
 
 
 class KnowledgeBase:
@@ -725,25 +750,41 @@ class KnowledgeBase:
         query: str,
         limit: int = 50,
         offset: int = 0,
+        role: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
     ) -> list[dict]:
         """Full-text search over one session's messages, with a LIKE fallback.
 
         Steers and tool rows stay untouched: this is read-only. Results use the
         same row shape as ``Session.get_messages()`` so callers can render them.
+        ``role`` and ISO ``date_from``/``date_to`` narrow the same session and
+        work identically in both query paths.
         """
         terms = _message_search_terms(query)
         if not terms:
             return []
         match = _fts_match_expression(terms)
+        filters = ""
+        filter_params: list = []
+        if role:
+            filters += " AND ms.role = ?"
+            filter_params.append(role)
+        if date_from:
+            filters += " AND date(ms.created_at) >= date(?)"
+            filter_params.append(date_from)
+        if date_to:
+            filters += " AND date(ms.created_at) <= date(?)"
+            filter_params.append(date_to)
         try:
             async with get_db() as db:
                 cursor = await db.execute(
-                    """SELECT m.* FROM message_search ms
+                    f"""SELECT m.* FROM message_search ms
                        JOIN messages m ON m.id = ms.message_id
-                       WHERE message_search MATCH ? AND ms.session_id = ?
+                       WHERE message_search MATCH ? AND ms.session_id = ?{filters}
                        ORDER BY rank, m.created_at, m.rowid
                        LIMIT ? OFFSET ?""",
-                    (match, session_id, limit, offset),
+                    (match, session_id, *filter_params, limit, offset),
                 )
                 rows = await cursor.fetchall()
             _note_fts_ok()
@@ -751,16 +792,31 @@ class KnowledgeBase:
         except Exception as e:  # noqa: BLE001
             _note_fts_error(e)
             return await KnowledgeBase._like_search_messages(
-                session_id, terms, limit, offset
+                session_id, terms, limit, offset, role, date_from, date_to
             )
 
     @staticmethod
     async def _like_search_messages(
-        session_id: str, terms: list[str], limit: int, offset: int
+        session_id: str,
+        terms: list[str],
+        limit: int,
+        offset: int,
+        role: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
     ) -> list[dict]:
         """Fallback used when FTS5 is unavailable or rejects a query."""
-        conditions = []
+        conditions = ["session_id = ?"]
         params: list = [session_id]
+        if role:
+            conditions.append("role = ?")
+            params.append(role)
+        if date_from:
+            conditions.append("date(created_at) >= date(?)")
+            params.append(date_from)
+        if date_to:
+            conditions.append("date(created_at) <= date(?)")
+            params.append(date_to)
         for term in terms:
             escaped = (
                 term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -772,7 +828,7 @@ class KnowledgeBase:
         where = " AND ".join(conditions)
         async with get_db() as db:
             cursor = await db.execute(
-                f"""SELECT * FROM messages WHERE session_id = ? AND {where}
+                f"""SELECT * FROM messages WHERE {where}
                     ORDER BY created_at, rowid LIMIT ? OFFSET ?""",
                 (*params, limit, offset),
             )
@@ -1100,6 +1156,137 @@ class KnowledgeBase:
                 )
             rows = await cursor.fetchall()
             return [dict(r) for r in rows]
+
+    # ── File Restore Points (tool-time preimages) ──────────────────────
+
+    # Only these columns may leave the KB for API/list callers. ``content`` is
+    # deliberately excluded: raw preimages are never returned by an endpoint.
+    RESTORE_POINT_METADATA_COLUMNS = (
+        "id", "session_id", "message_id", "tool_call_id", "file_path",
+        "action", "existed", "content_hash", "size_bytes", "after_hash",
+        "after_size", "created_at",
+    )
+
+    @staticmethod
+    async def create_restore_point(
+        session_id: str,
+        file_path: str,
+        action: str,
+        message_id: str | None = None,
+        tool_call_id: str | None = None,
+        existed: bool = False,
+        content: bytes | None = None,
+        content_hash: str | None = None,
+        size_bytes: int | None = None,
+        after_hash: str | None = None,
+        after_size: int | None = None,
+    ) -> str:
+        """Persist the preimage captured just before a write/edit tool runs.
+
+        ``after_hash``/``after_size`` are optional so a point can be seeded in a
+        single call (tests, imports); normal capture leaves them NULL until
+        :meth:`complete_restore_point` records the tool result.
+        """
+        point_id = str(uuid.uuid4())
+        now = datetime.now(UTC).isoformat()
+        async with get_db() as db:
+            await db.execute(
+                """INSERT INTO file_restore_points
+                   (id, session_id, message_id, tool_call_id, file_path, action,
+                    existed, content, content_hash, size_bytes, after_hash,
+                    after_size, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    point_id,
+                    session_id,
+                    message_id,
+                    tool_call_id,
+                    file_path,
+                    action,
+                    1 if existed else 0,
+                    content if content is not None else b"",
+                    content_hash,
+                    size_bytes,
+                    after_hash,
+                    after_size,
+                    now,
+                ),
+            )
+            await db.commit()
+        return point_id
+
+    @staticmethod
+    async def complete_restore_point(
+        point_id: str,
+        after_hash: str | None = None,
+        after_size: int | None = None,
+    ) -> bool:
+        """Record the postimage identity. NULL hash/size means the file is absent."""
+        async with get_db() as db:
+            cursor = await db.execute(
+                "UPDATE file_restore_points SET after_hash = ?, after_size = ? WHERE id = ?",
+                (after_hash, after_size, point_id),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    @staticmethod
+    async def discard_restore_point(point_id: str) -> bool:
+        """Drop a point whose tool call errored or was cancelled."""
+        async with get_db() as db:
+            cursor = await db.execute(
+                "DELETE FROM file_restore_points WHERE id = ?", (point_id,)
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    @staticmethod
+    async def list_restore_points(
+        session_id: str,
+        message_id: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        """List restore-point metadata only. Never includes preimage bytes."""
+        columns = ", ".join(KnowledgeBase.RESTORE_POINT_METADATA_COLUMNS)
+        async with get_db() as db:
+            if message_id:
+                cursor = await db.execute(
+                    f"SELECT {columns} FROM file_restore_points "
+                    "WHERE session_id = ? AND message_id = ? "
+                    "ORDER BY created_at, rowid LIMIT ?",
+                    (session_id, message_id, limit),
+                )
+            else:
+                cursor = await db.execute(
+                    f"SELECT {columns} FROM file_restore_points "
+                    "WHERE session_id = ? ORDER BY created_at, rowid LIMIT ?",
+                    (session_id, limit),
+                )
+            rows = await cursor.fetchall()
+            return [dict(r) for r in rows]
+
+    @staticmethod
+    async def get_restore_point(
+        point_id: str,
+        session_id: str | None = None,
+    ) -> dict | None:
+        """Server-side only: full point row including the raw preimage bytes.
+
+        Callers must not put this dict (or its ``content``) into an API response.
+        REST routes use :meth:`list_restore_points` for their payloads.
+        """
+        async with get_db() as db:
+            if session_id:
+                cursor = await db.execute(
+                    "SELECT * FROM file_restore_points WHERE id = ? AND session_id = ?",
+                    (point_id, session_id),
+                )
+            else:
+                cursor = await db.execute(
+                    "SELECT * FROM file_restore_points WHERE id = ?", (point_id,)
+                )
+            row = await cursor.fetchone()
+            return dict(row) if row else None
 
 
 # ── Helper Functions ─────────────────────────────────────────────────────

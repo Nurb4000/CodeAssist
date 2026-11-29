@@ -1,12 +1,86 @@
 """Session-related API routes (REST endpoints only)."""
+import asyncio
+import contextlib
+import logging
+from datetime import date
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+log = logging.getLogger(__name__)
 
 MAX_SESSION_NAME_LEN = 200
 MAX_MESSAGE_LEN = 100_000
 MAX_SEARCH_QUERY_LEN = 500
 MAX_SEARCH_LIMIT = 200
+MESSAGE_SEARCH_ROLES = frozenset({"user", "assistant", "tool"})
+
+
+def _search_date(value: str | None, field: str) -> date | None:
+    """Parse an ISO date from a query parameter, or raise a 400."""
+    if not value or not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field} must be an ISO date (YYYY-MM-DD)",
+        ) from exc
+
+
+async def _require_session_message(session_id: str, message_id: str) -> None:
+    """404 unless both the session and the message exist in it."""
+    from codeassist.session import get_db
+
+    async with get_db() as db:
+        cursor = await db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,))
+        if not await cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Session not found")
+        cursor = await db.execute(
+            "SELECT 1 FROM messages WHERE id = ? AND session_id = ?",
+            (message_id, session_id),
+        )
+        if not await cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Message not found")
+
+
+async def _restore_workspace(session_id: str) -> Path:
+    """Session workspace, falling back to the configured global workspace."""
+    from codeassist.server import get_config
+    from codeassist.session import Session
+
+    workspace = await Session(session_id).get_workspace()
+    if not workspace:
+        workspace = str(get_config().workspace)
+    return Path(workspace).expanduser().resolve()
+
+
+async def _git_status_for_path(path: Path, workspace: Path) -> str:
+    """Bounded `git status --porcelain -- <path>`; never fails the request."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git", "status", "--porcelain", "--", str(path),
+            cwd=str(workspace),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except (OSError, ValueError):
+        return "unavailable"
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=2.0)
+    except asyncio.TimeoutError:
+        proc.kill()
+        with contextlib.suppress(Exception):
+            await proc.communicate()
+        return "unavailable"
+    if proc.returncode != 0:
+        detail = stderr.decode("utf-8", errors="replace").lower()
+        if "not a git repository" in detail:
+            return "not-a-repo"
+        return "unavailable"
+    return stdout.decode("utf-8", errors="replace").strip()[:2000]
 
 
 @router.get("")
@@ -95,6 +169,9 @@ async def search_messages(
     q: str = "",
     limit: int = 50,
     offset: int = 0,
+    role: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ):
     """Search messages in one session. Read-only, so no mid-turn guard."""
     query = q.strip()
@@ -108,9 +185,26 @@ async def search_messages(
             status_code=400,
             detail=f"limit must be 1-{MAX_SEARCH_LIMIT} and offset >= 0",
         )
+    normalized_role = role.strip().lower() if role and role.strip() else None
+    if normalized_role is not None and normalized_role not in MESSAGE_SEARCH_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="role must be one of: user, assistant, tool",
+        )
+    from_date = _search_date(date_from, "date_from")
+    to_date = _search_date(date_to, "date_to")
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(status_code=400, detail="date_from must not be after date_to")
+
     from codeassist.knowledge import KnowledgeBase
     return await KnowledgeBase.fulltext_search_messages(
-        session_id, query, limit=limit, offset=offset
+        session_id,
+        query,
+        limit=limit,
+        offset=offset,
+        role=normalized_role,
+        date_from=from_date.isoformat() if from_date else None,
+        date_to=to_date.isoformat() if to_date else None,
     )
 
 
@@ -138,12 +232,209 @@ async def get_message_diff(session_id: str, message_id: str):
             "size_bytes": snap.get("size_bytes"),
             "created_at": snap.get("created_at"),
         })
+    # Restore points are metadata-only summaries; preimage bytes never leave KB.
+    restore_rows = await KnowledgeBase.list_restore_points(
+        session_id, message_id=message_id
+    )
+    restore_points = [
+        {
+            "id": rp.get("id"),
+            "file_path": rp.get("file_path"),
+            "action": rp.get("action"),
+            "size_bytes": rp.get("size_bytes"),
+            "existed": bool(rp.get("existed")),
+        }
+        for rp in restore_rows
+    ]
     return {
         "message_id": message_id,
         "session_id": session_id,
         "reverted": bool(target.get("reverted")),
         "files": files,
-        "has_diff": len(files) > 0,
+        "restore_points": restore_points,
+        "has_diff": len(files) > 0 or len(restore_points) > 0,
+    }
+
+
+@router.post("/{session_id}/messages/{message_id}/restore-files")
+async def restore_message_files(
+    session_id: str,
+    message_id: str,
+    body: dict | None = None,
+):
+    """Restore this message's tool-time file preimages, atomically by default.
+
+    POST body (optional): ``{"file_ids": [point ids]?, "dry_run": bool?}``.
+    Omitting ``file_ids`` selects every restore point for the message. Dry run
+    returns a conflict plan without touching disk. A real run verifies every
+    selected file before writing anything and rolls back if a write fails.
+    """
+    from codeassist import turn_state
+    from codeassist.knowledge import (
+        KnowledgeBase,
+        hash_file_bytes,
+        resolve_restore_path,
+    )
+    from codeassist.tools.security import WorkspaceViolationError
+
+    if turn_state.is_session_running(session_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A turn is already running for this session; wait for it to finish.",
+        )
+    await _require_session_message(session_id, message_id)
+
+    body = body or {}
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Body must be a JSON object")
+    file_ids = body.get("file_ids")
+    if file_ids is not None and (
+        not isinstance(file_ids, list)
+        or any(not isinstance(point_id, str) for point_id in file_ids)
+    ):
+        raise HTTPException(status_code=400, detail="file_ids must be a list of strings")
+    dry_run_value = body.get("dry_run", False)
+    if not isinstance(dry_run_value, bool):
+        raise HTTPException(status_code=400, detail="dry_run must be a boolean")
+    dry_run = dry_run_value
+
+    points = await KnowledgeBase.list_restore_points(
+        session_id, message_id=message_id
+    )
+    by_id = {row["id"]: row for row in points}
+    selected = []
+    seen_ids: set[str] = set()
+    for point_id in file_ids if file_ids is not None else [p["id"] for p in points]:
+        row = by_id.get(point_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Restore point not found")
+        if point_id in seen_ids:
+            raise HTTPException(status_code=409, detail="Duplicate restore point id")
+        seen_ids.add(point_id)
+        selected.append(row)
+
+    # Raw preimages are fetched server-side only, and only for a real restore.
+    full_rows = {}
+    if not dry_run and selected:
+        for row in selected:
+            full = await KnowledgeBase.get_restore_point(row["id"], session_id=session_id)
+            if full is None:
+                raise HTTPException(status_code=409, detail="Restore point is no longer available")
+            full_rows[row["id"]] = full
+
+    workspace = await _restore_workspace(session_id)
+    prepared = []
+    seen_paths: set[str] = set()
+    for row in selected:
+        try:
+            path = resolve_restore_path(row["file_path"], workspace)
+        except (WorkspaceViolationError, ValueError, OSError) as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Restore path escapes the workspace: {row['file_path']}",
+            ) from exc
+        key = str(path)
+        if key in seen_paths:
+            raise HTTPException(
+                status_code=409,
+                detail="Multiple restore points target the same file",
+            )
+        seen_paths.add(key)
+
+        missing_postimage = row.get("after_size") is None
+        current_bytes = path.read_bytes() if path.is_file() else None
+        current_hash = hash_file_bytes(current_bytes) if current_bytes is not None else None
+        expected_hash = None if missing_postimage else row.get("after_hash")
+        conflict = (
+            (missing_postimage and path.exists())
+            or (
+                not missing_postimage
+                and (current_bytes is None or current_hash != expected_hash)
+            )
+        )
+        prepared.append({
+            "row": row,
+            "path": path,
+            "existed": bool(row.get("existed")),
+            "current_hash": current_hash,
+            "expected_hash": expected_hash,
+            "conflict": conflict,
+        })
+
+    if dry_run:
+        plan = []
+        for item in prepared:
+            row = item["row"]
+            plan.append({
+                "id": row["id"],
+                "file_path": row["file_path"],
+                "action": row["action"],
+                "existed": item["existed"],
+                "current_hash": item["current_hash"],
+                "expected_hash": item["expected_hash"],
+                "conflict": item["conflict"],
+                "git_status": await _git_status_for_path(item["path"], workspace),
+            })
+        return {
+            "dry_run": True,
+            "plan": plan,
+            "conflicts": sum(1 for item in plan if item["conflict"]),
+        }
+
+    conflicts = [item["row"]["file_path"] for item in prepared if item["conflict"]]
+    if conflicts:
+        raise HTTPException(
+            status_code=409,
+            detail="Files changed since the recorded tool result: " + ", ".join(conflicts),
+        )
+
+    # Verify-then-write: keep what is on disk so a failed write can be undone.
+    backups: list[tuple[Path, bytes | None]] = []
+    try:
+        for item in prepared:
+            path = item["path"]
+            backups.append((path, path.read_bytes() if path.is_file() else None))
+            if item["existed"]:
+                content = full_rows[item["row"]["id"]].get("content") or b""
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(bytes(content))
+            else:
+                path.unlink(missing_ok=True)
+    except Exception as exc:  # noqa: BLE001 — any partial write must be rolled back
+        for path, data in reversed(backups):
+            try:
+                if data is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+            except Exception:  # noqa: BLE001, S110 - best-effort rollback
+                log.warning("Failed to roll back restore for %s", path, exc_info=True)
+        raise HTTPException(
+            status_code=409,
+            detail=f"Restore failed; original files were preserved: {exc}",
+        ) from exc
+
+    restored = []
+    skipped = []
+    for item in prepared:
+        row = item["row"]
+        entry = {
+            "id": row["id"],
+            "file_path": row["file_path"],
+            "action": row["action"],
+            "existed": item["existed"],
+        }
+        if not item["existed"] and not item["path"].exists():
+            skipped.append(entry)
+        else:
+            restored.append(entry)
+    # Points are intentionally kept as an audit trail after a successful restore.
+    return {
+        "dry_run": False,
+        "restored": restored,
+        "skipped": skipped,
+        "conflicts": [],
     }
 
 

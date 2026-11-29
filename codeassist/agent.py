@@ -5,6 +5,7 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from .capabilities import effective_context_window, is_external_backend
 from .config import Config
 from .context_checkpoint import compute_config_fingerprint, compute_history_fingerprint
 from .cost_tracker import CostTracker
-from .knowledge import KnowledgeBase
+from .knowledge import KnowledgeBase, hash_file_bytes, resolve_restore_path
 from .llm import (
     ContextWindowExceeded,
     Finish,
@@ -42,6 +43,13 @@ from .tool_output_store import get_tool_output_store
 from .tools import ToolRegistry, bind_attachments
 
 log = logging.getLogger(__name__)
+
+# The assistant row that owns the current tool-call step. Bound per execution
+# task so codemode's nested write/edit calls get the same message id as the
+# parent tool call's snapshot log, even when several tools run in parallel.
+_RESTORE_MESSAGE_ID: ContextVar[str | None] = ContextVar(
+    "codeassist_restore_message_id", default=None
+)
 
 # Legacy: tools that require user confirmation (replaced by permission_manager).
 # Still used as a fallback when the permission system raises an exception.
@@ -996,6 +1004,92 @@ class Agent:
         except Exception:  # noqa: BLE001 — snapshot logging is best-effort
             log.debug("Failed to log file snapshot for %s", file_path)
 
+    @staticmethod
+    def _restore_target_path(name: str, arguments: dict) -> str | None:
+        """File argument of a write/edit call, or None for other tools."""
+        if name not in ("write", "edit"):
+            return None
+        args = arguments or {}
+        file_path = args.get("file_path", args.get("path", ""))
+        return file_path if isinstance(file_path, str) and file_path.strip() else None
+
+    async def _restore_workspace(self) -> Path:
+        """Session workspace, falling back to the configured global workspace."""
+        workspace = await self.session.get_workspace()
+        return Path(workspace if workspace else self.config.workspace).expanduser().resolve()
+
+    async def _capture_restore_point(
+        self,
+        name: str,
+        arguments: dict,
+        message_id: str | None,
+        tool_call_id: str | None,
+    ) -> str | None:
+        """Capture a file's preimage immediately before a permitted write/edit.
+
+        Best-effort by contract: a capture failure must never break the turn.
+        Called only after the permission/confirmation gates have passed.
+        """
+        file_path = self._restore_target_path(name, arguments)
+        if not file_path or not message_id:
+            return None
+        try:
+            path = resolve_restore_path(file_path, await self._restore_workspace())
+            existed = path.is_file()
+            content = path.read_bytes() if existed else b""
+            return await KnowledgeBase.create_restore_point(
+                session_id=self.session.id,
+                message_id=message_id,
+                tool_call_id=tool_call_id,
+                file_path=file_path,
+                action=name,
+                existed=existed,
+                content=content,
+                content_hash=hash_file_bytes(content) if existed else None,
+                size_bytes=len(content) if existed else None,
+            )
+        except Exception:  # noqa: BLE001 — capture must never block a tool call
+            log.debug("Failed to capture restore point for %s", file_path, exc_info=True)
+            return None
+
+    async def _discard_restore_point(self, point_id: str | None) -> None:
+        """Best-effort cleanup for a tool call that errored or was cancelled."""
+        if not point_id:
+            return
+        try:
+            await KnowledgeBase.discard_restore_point(point_id)
+        except Exception:  # noqa: BLE001 — cleanup must never mask a tool error
+            log.debug("Failed to discard restore point %s", point_id)
+
+    async def _complete_restore_point(
+        self,
+        point_id: str | None,
+        name: str,
+        arguments: dict,
+        *,
+        error: bool = False,
+    ) -> None:
+        """Finalize a point with the postimage hash/size after the tool returns."""
+        if not point_id:
+            return
+        if error:
+            await self._discard_restore_point(point_id)
+            return
+        try:
+            file_path = self._restore_target_path(name, arguments)
+            if not file_path:
+                await KnowledgeBase.discard_restore_point(point_id)
+                return
+            path = resolve_restore_path(file_path, await self._restore_workspace())
+            if path.is_file():
+                content = path.read_bytes()
+                after_hash, after_size = hash_file_bytes(content), len(content)
+            else:
+                after_hash, after_size = None, None
+            await KnowledgeBase.complete_restore_point(point_id, after_hash, after_size)
+        except Exception:  # noqa: BLE001 — finalization must never break a turn
+            log.debug("Failed to complete restore point %s", point_id, exc_info=True)
+
     async def _persist_interrupted_step(
         self,
         stream_msg_id: str,
@@ -1451,7 +1545,22 @@ class Agent:
                 ),
                 error=True,
             )
-        return await self.tools.execute(name, arguments)
+        # Gates passed: capture the preimage immediately before execution. The
+        # parent `execute` call is the persisted tool call; nested codemode calls
+        # share its id and the step's assistant message id.
+        point_id = await self._capture_restore_point(
+            name,
+            arguments,
+            _RESTORE_MESSAGE_ID.get(),
+            getattr(parent_tc, "id", None),
+        )
+        try:
+            result = await self.tools.execute(name, arguments)
+        except BaseException:
+            await self._discard_restore_point(point_id)
+            raise
+        await self._complete_restore_point(point_id, name, arguments, error=result.error)
+        return result
 
     async def _promote_plan_task(self) -> list[dict] | None:
         """Mark the first pending plan item in progress, if nothing is active.
@@ -2732,65 +2841,85 @@ class Agent:
                         yield AgentEvent("plan_update", {"tasks": tasks})
 
                 # Phase 2: Execute confirmed tools in parallel
-                async def _exec_tool(tc):
+                async def _exec_tool(tc, msg_id):
                     start = time.monotonic()
-                    if tc.name == "execute":
-                        ex = self.tools.get("execute")
-                        tokens = None
-                        if ex and hasattr(ex, "set_event_sink"):
-                            async def sink(payload, _tc=tc):
-                                p = dict(payload)
-                                p.setdefault("parent_tool_call_id", _tc.id)
-                                q = getattr(self, "_codemode_progress", None)
-                                if q is not None:
-                                    await q.put(AgentEvent("tool_progress", p))
-                        try:
-                            from .tools.codemode import bind_codemode
-                            tokens = bind_codemode(
-                                lambda n, a, _parent=tc: self._execute_codemode_tool(n, a, _parent),
-                                sink if ex and hasattr(ex, "set_event_sink") else None,
-                            )
-                        except Exception:
-                            tokens = None
-                            if ex and hasattr(ex, "set_executor"):
-                                ex.set_executor(lambda n, a, _parent=tc: self._execute_codemode_tool(n, a, _parent))
-                            if ex and hasattr(ex, "set_event_sink"):
-                                ex.set_event_sink(sink)
-                        try:
-                            result = await self.tools.execute(tc.name, tc.arguments)
-                        finally:
-                            if tokens is not None:
-                                try:
-                                    from .tools.codemode import reset_codemode
-                                    reset_codemode(tokens)
-                                except Exception:
-                                    pass
-                            if ex and hasattr(ex, "set_executor"):
-                                ex.set_executor(None)
-                            if ex and hasattr(ex, "set_event_sink"):
-                                ex.set_event_sink(None)
-                    else:
-                        result = await self.tools.execute(tc.name, tc.arguments)
-                    duration_ms = int((time.monotonic() - start) * 1000)
-
-                    # First truncate to token limit
-                    truncated = truncate_tool_result(result.output, max_tokens=self.config.tools.tool_output_max_tokens)
-
-                    # If output is still large, save to managed file and return preview
-                    filepath = await self._tool_output_store.save_if_needed(
-                        result.output, tc.name, self.session.id
-                    )
-                    if filepath:
-                        truncated = self._tool_output_store.build_preview(
-                            result.output, filepath, tc.name
+                    token = _RESTORE_MESSAGE_ID.set(msg_id)
+                    point_id = None
+                    try:
+                        # Only confirmed calls reach here, so capture is always
+                        # downstream of the permission/confirmation gates.
+                        point_id = await self._capture_restore_point(
+                            tc.name, tc.arguments, msg_id, tc.id
                         )
+                        try:
+                            if tc.name == "execute":
+                                ex = self.tools.get("execute")
+                                tokens = None
+                                if ex and hasattr(ex, "set_event_sink"):
+                                    async def sink(payload, _tc=tc):
+                                        p = dict(payload)
+                                        p.setdefault("parent_tool_call_id", _tc.id)
+                                        q = getattr(self, "_codemode_progress", None)
+                                        if q is not None:
+                                            await q.put(AgentEvent("tool_progress", p))
+                                try:
+                                    from .tools.codemode import bind_codemode
+                                    tokens = bind_codemode(
+                                        lambda n, a, _parent=tc: self._execute_codemode_tool(n, a, _parent),
+                                        sink if ex and hasattr(ex, "set_event_sink") else None,
+                                    )
+                                except Exception:
+                                    tokens = None
+                                    if ex and hasattr(ex, "set_executor"):
+                                        ex.set_executor(lambda n, a, _parent=tc: self._execute_codemode_tool(n, a, _parent))
+                                    if ex and hasattr(ex, "set_event_sink"):
+                                        ex.set_event_sink(sink)
+                                try:
+                                    result = await self.tools.execute(tc.name, tc.arguments)
+                                finally:
+                                    if tokens is not None:
+                                        try:
+                                            from .tools.codemode import reset_codemode
+                                            reset_codemode(tokens)
+                                        except Exception:
+                                            pass
+                                    if ex and hasattr(ex, "set_executor"):
+                                        ex.set_executor(None)
+                                    if ex and hasattr(ex, "set_event_sink"):
+                                        ex.set_event_sink(None)
+                            else:
+                                result = await self.tools.execute(tc.name, tc.arguments)
+                        except BaseException:
+                            await self._discard_restore_point(point_id)
+                            raise
+                        duration_ms = int((time.monotonic() - start) * 1000)
 
-                    return tc, result, truncated, duration_ms
+                        # First truncate to token limit
+                        truncated = truncate_tool_result(result.output, max_tokens=self.config.tools.tool_output_max_tokens)
+
+                        # If output is still large, save to managed file and return preview
+                        filepath = await self._tool_output_store.save_if_needed(
+                            result.output, tc.name, self.session.id
+                        )
+                        if filepath:
+                            truncated = self._tool_output_store.build_preview(
+                                result.output, filepath, tc.name
+                            )
+
+                        await self._complete_restore_point(
+                            point_id, tc.name, tc.arguments, error=result.error
+                        )
+                        return tc, result, truncated, duration_ms
+                    finally:
+                        _RESTORE_MESSAGE_ID.reset(token)
 
                 if confirmed_tool_calls:
                     try:
                         self._codemode_progress = asyncio.Queue()
-                        tasks = [asyncio.create_task(_exec_tool(tc)) for tc in confirmed_tool_calls]
+                        tasks = [
+                            asyncio.create_task(_exec_tool(tc, stream_msg_id))
+                            for tc in confirmed_tool_calls
+                        ]
                         pending = set(tasks)
                         results_by_task = {}
                         while pending:

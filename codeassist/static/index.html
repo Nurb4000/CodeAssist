@@ -65,11 +65,29 @@
                     <button type="button" id="message-search-btn" title="Search (Enter)">Search</button>
                     <button type="button" id="message-search-close" title="Close search (Esc)" aria-label="Close search">&times;</button>
                 </div>
+                <div class="message-search-filters">
+                    <label for="message-search-role">Role
+                        <select id="message-search-role">
+                            <option value="">All roles</option>
+                            <option value="user">You</option>
+                            <option value="assistant">Assistant</option>
+                            <option value="tool">Tool</option>
+                        </select>
+                    </label>
+                    <label for="message-search-date-from">From
+                        <input type="date" id="message-search-date-from">
+                    </label>
+                    <label for="message-search-date-to">To
+                        <input type="date" id="message-search-date-to">
+                    </label>
+                </div>
                 <div id="message-search-status" class="message-search-status" aria-live="polite"></div>
                 <div id="message-search-results" class="message-search-results" role="list" aria-label="Search results"></div>
+                <button type="button" id="message-search-more" class="message-search-more" aria-controls="message-search-results" hidden>Load more</button>
             </div>
             <div id="messages" role="log" aria-live="polite" aria-atomic="false"></div>
             <div id="plan-display"></div>
+            <div id="pending-controls" class="pending-controls" aria-live="polite" aria-label="Actions queued after this turn"></div>
             <div id="input-area">
                 <div id="mode-selector" class="mode-selector">
                     <button type="button" id="mode-trigger" class="mode-trigger" aria-haspopup="listbox" aria-expanded="false" title="Switch agent">

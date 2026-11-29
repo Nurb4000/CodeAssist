@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import codeassist.session as _session_mod
+from codeassist.worker_registry import worker_registry
 
 # Redirect all DB operations to a test-only database so we never touch production data
 _TEST_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "codeassist_test.db"
@@ -69,6 +70,14 @@ def _reset_settings_store():
     settings_mod.provider_profile_store._loaded = False
 
 
+@pytest.fixture(autouse=True)
+def _reset_worker_registry():
+    """Worker bindings are process-local; never leak one test's socket to another."""
+    worker_registry.reset()
+    yield
+    worker_registry.reset()
+
+
 @pytest.fixture
 async def initialized_db():
     """Initialize the database for testing."""
@@ -104,6 +113,7 @@ def live_client(monkeypatch, test_workspace):
         # server state into other tests (e.g. the live tool registry).
         for name, old in saved.items():
             setattr(server, name, old)
+        worker_registry.reset()
 
 
 @pytest.fixture
