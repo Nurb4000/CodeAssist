@@ -805,7 +805,9 @@ body {
     font-size: 13px;
 }
 
-.message-search-result-btn:hover { background: var(--bg-primary); }
+.message-search-result-btn:hover,
+.message-search-result-btn.active { background: var(--bg-primary); outline: 1px solid var(--accent); outline-offset: -1px; }
+.message-search-result-session { color: var(--text-secondary); font-size: 11px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-search-result-role { color: var(--accent); font-weight: 600; min-width: 72px; }
 .message-search-result-text { flex: 1; overflow-wrap: anywhere; }
 .message-search-results mark { background: rgba(255, 215, 0, 0.3); color: inherit; }
@@ -2093,6 +2095,12 @@ body.is-working .mode-dot {
 .diff-file-meta { color: var(--text-secondary); }
 .diff-preview-block { margin:0; padding:10px; max-height:260px; overflow:auto; font-size:12px; white-space:pre-wrap; background: var(--bg-primary); }
 .diff-preview-empty { padding:10px; font-size:12px; color: var(--text-secondary); }
+.diff-patch { margin:0; padding:10px; max-height:360px; overflow:auto; font-size:12px; line-height:1.45; white-space:pre; background: var(--bg-primary); }
+.diff-line-header { color: var(--text-secondary); font-weight:600; }
+.diff-line-hunk { color: #7c3aed; }
+.diff-line-add { color: #15803d; background: rgba(21,128,61,0.10); }
+.diff-line-del { color: #b91c1c; background: rgba(185,28,28,0.10); }
+.diff-line-context { color: var(--text-primary); }
 .revert-pill { color:#d97706; font-weight:600; }
 .restore-panel { margin-top:14px; padding-top:12px; border-top:1px solid var(--border); }
 .restore-note { margin:6px 0; font-size:12px; color: var(--text-secondary); }

@@ -9,6 +9,7 @@ This module provides:
 - LLM usage tracking
 """
 
+import difflib
 import hashlib
 import json
 import logging
@@ -113,6 +114,43 @@ def _fts_match_expression(terms: list[str]) -> str:
 def hash_file_bytes(content: bytes) -> str:
     """Content hash used consistently by capture, restore and verification."""
     return hashlib.sha256(content).hexdigest()
+
+
+# A single displayed patch should not dominate the diff dialog or API payload.
+# The point itself still stores the full preimage for an exact file restore.
+MAX_RESTORE_PATCH_CHARS = 200_000
+
+
+def build_restore_patch(
+    before: bytes | None,
+    after: bytes | None,
+    file_path: str,
+    max_chars: int = MAX_RESTORE_PATCH_CHARS,
+) -> str | None:
+    """Build a unified patch from a captured preimage/postimage pair.
+
+    Returns ``None`` for binary content, where a line-based patch would be
+    misleading. A textual no-op returns an empty string so the UI can say so.
+    """
+    before_bytes = before or b""
+    after_bytes = after or b""
+    if b"\0" in before_bytes or b"\0" in after_bytes:
+        return None
+    safe_path = str(file_path).replace("\r", "\\r").replace("\n", "\\n")
+    lines = list(difflib.unified_diff(
+        before_bytes.decode("utf-8", errors="replace").splitlines(),
+        after_bytes.decode("utf-8", errors="replace").splitlines(),
+        fromfile=f"a/{safe_path}",
+        tofile=f"b/{safe_path}",
+        n=3,
+        lineterm="",
+    ))
+    if not lines:
+        return ""
+    patch = "\n".join(lines) + "\n"
+    if len(patch) > max_chars:
+        return patch[:max_chars] + "\n... [patch truncated] ...\n"
+    return patch
 
 
 def resolve_restore_path(file_path: str, workspace: Path) -> Path:
@@ -746,7 +784,7 @@ class KnowledgeBase:
 
     @staticmethod
     async def fulltext_search_messages(
-        session_id: str,
+        session_id: str | None,
         query: str,
         limit: int = 50,
         offset: int = 0,
@@ -754,12 +792,12 @@ class KnowledgeBase:
         date_from: str | None = None,
         date_to: str | None = None,
     ) -> list[dict]:
-        """Full-text search over one session's messages, with a LIKE fallback.
+        """Full-text search over messages, with a LIKE fallback.
 
-        Steers and tool rows stay untouched: this is read-only. Results use the
-        same row shape as ``Session.get_messages()`` so callers can render them.
-        ``role`` and ISO ``date_from``/``date_to`` narrow the same session and
-        work identically in both query paths.
+        ``session_id=None`` searches every session and adds a ``session_name``
+        field to each row. Scoped calls keep the exact ``Session.get_messages()``
+        row shape. Role/date filters and pagination work identically in both
+        modes and in both query paths.
         """
         terms = _message_search_terms(query)
         if not terms:
@@ -767,6 +805,9 @@ class KnowledgeBase:
         match = _fts_match_expression(terms)
         filters = ""
         filter_params: list = []
+        if session_id:
+            filters += " AND ms.session_id = ?"
+            filter_params.append(session_id)
         if role:
             filters += " AND ms.role = ?"
             filter_params.append(role)
@@ -776,15 +817,20 @@ class KnowledgeBase:
         if date_to:
             filters += " AND date(ms.created_at) <= date(?)"
             filter_params.append(date_to)
+        select = "SELECT m.*, s.name AS session_name" if not session_id else "SELECT m.*"
+        join = (
+            "LEFT JOIN sessions s ON s.id = m.session_id" if not session_id else ""
+        )
         try:
             async with get_db() as db:
                 cursor = await db.execute(
-                    f"""SELECT m.* FROM message_search ms
+                    f"""{select} FROM message_search ms
                        JOIN messages m ON m.id = ms.message_id
-                       WHERE message_search MATCH ? AND ms.session_id = ?{filters}
+                       {join}
+                       WHERE message_search MATCH ?{filters}
                        ORDER BY rank, m.created_at, m.rowid
                        LIMIT ? OFFSET ?""",
-                    (match, session_id, *filter_params, limit, offset),
+                    (match, *filter_params, limit, offset),
                 )
                 rows = await cursor.fetchall()
             _note_fts_ok()
@@ -797,7 +843,7 @@ class KnowledgeBase:
 
     @staticmethod
     async def _like_search_messages(
-        session_id: str,
+        session_id: str | None,
         terms: list[str],
         limit: int,
         offset: int,
@@ -806,30 +852,39 @@ class KnowledgeBase:
         date_to: str | None = None,
     ) -> list[dict]:
         """Fallback used when FTS5 is unavailable or rejects a query."""
-        conditions = ["session_id = ?"]
-        params: list = [session_id]
+        conditions = []
+        params: list = []
+        if session_id:
+            conditions.append("m.session_id = ?")
+            params.append(session_id)
         if role:
-            conditions.append("role = ?")
+            conditions.append("m.role = ?")
             params.append(role)
         if date_from:
-            conditions.append("date(created_at) >= date(?)")
+            conditions.append("date(m.created_at) >= date(?)")
             params.append(date_from)
         if date_to:
-            conditions.append("date(created_at) <= date(?)")
+            conditions.append("date(m.created_at) <= date(?)")
             params.append(date_to)
         for term in terms:
             escaped = (
                 term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             )
             conditions.append(
-                "(content LIKE ? ESCAPE '\\' OR coalesce(reasoning_content, '') LIKE ? ESCAPE '\\')"
+                "(m.content LIKE ? ESCAPE '\\' OR coalesce(m.reasoning_content, '') LIKE ? ESCAPE '\\')"
             )
             params.extend((f"%{escaped}%", f"%{escaped}%"))
-        where = " AND ".join(conditions)
+        where = " AND ".join(conditions) or "1 = 1"
+        select = "SELECT m.*, s.name AS session_name" if not session_id else "SELECT m.*"
+        join = (
+            "LEFT JOIN sessions s ON s.id = m.session_id" if not session_id else ""
+        )
         async with get_db() as db:
             cursor = await db.execute(
-                f"""SELECT * FROM messages WHERE {where}
-                    ORDER BY created_at, rowid LIMIT ? OFFSET ?""",
+                f"""{select} FROM messages m
+                    {join}
+                    WHERE {where}
+                    ORDER BY m.created_at, m.rowid LIMIT ? OFFSET ?""",
                 (*params, limit, offset),
             )
             return [dict(r) for r in await cursor.fetchall()]
@@ -1220,13 +1275,42 @@ class KnowledgeBase:
         point_id: str,
         after_hash: str | None = None,
         after_size: int | None = None,
+        after_content: bytes | None = None,
     ) -> bool:
-        """Record the postimage identity. NULL hash/size means the file is absent."""
+        """Record the postimage identity and its computed unified patch.
+
+        ``after_content`` is transient tool output: it is used only to derive the
+        patch from the stored preimage, then discarded. NULL hash/size means the
+        file is absent. Older callers that pass only hashes keep working and do
+        not clobber an already stored patch.
+        """
+        patch: str | None = None
         async with get_db() as db:
-            cursor = await db.execute(
-                "UPDATE file_restore_points SET after_hash = ?, after_size = ? WHERE id = ?",
-                (after_hash, after_size, point_id),
-            )
+            if after_content is not None:
+                row = await db.execute(
+                    "SELECT content, file_path FROM file_restore_points WHERE id = ?",
+                    (point_id,),
+                )
+                found = await row.fetchone()
+                if found is None:
+                    return False
+                if after_hash is None:
+                    after_hash = hash_file_bytes(after_content)
+                if after_size is None:
+                    after_size = len(after_content)
+                patch = build_restore_patch(
+                    found["content"], after_content, found["file_path"]
+                )
+                cursor = await db.execute(
+                    "UPDATE file_restore_points "
+                    "SET after_hash = ?, after_size = ?, patch = ? WHERE id = ?",
+                    (after_hash, after_size, patch, point_id),
+                )
+            else:
+                cursor = await db.execute(
+                    "UPDATE file_restore_points SET after_hash = ?, after_size = ? WHERE id = ?",
+                    (after_hash, after_size, point_id),
+                )
             await db.commit()
             return cursor.rowcount > 0
 
@@ -1245,9 +1329,18 @@ class KnowledgeBase:
         session_id: str,
         message_id: str | None = None,
         limit: int = 200,
+        include_patch: bool = False,
     ) -> list[dict]:
-        """List restore-point metadata only. Never includes preimage bytes."""
-        columns = ", ".join(KnowledgeBase.RESTORE_POINT_METADATA_COLUMNS)
+        """List restore-point metadata, optionally with the computed patch.
+
+        Raw preimage bytes are never included. The patch is generated from those
+        bytes at write time and is safe to render as text, but callers should
+        still use ``include_patch`` deliberately (the diff route does).
+        """
+        columns_list = list(KnowledgeBase.RESTORE_POINT_METADATA_COLUMNS)
+        if include_patch:
+            columns_list.append("patch")
+        columns = ", ".join(columns_list)
         async with get_db() as db:
             if message_id:
                 cursor = await db.execute(

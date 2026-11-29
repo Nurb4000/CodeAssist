@@ -23,6 +23,7 @@ const messageSearchResultsEl = document.getElementById('message-search-results')
 const messageSearchStatusEl = document.getElementById('message-search-status');
 const messageSearchBtn = document.getElementById('message-search-btn');
 const messageSearchCloseBtn = document.getElementById('message-search-close');
+const messageSearchScopeEl = document.getElementById('message-search-scope');
 const messageSearchRoleEl = document.getElementById('message-search-role');
 const messageSearchDateFromEl = document.getElementById('message-search-date-from');
 const messageSearchDateToEl = document.getElementById('message-search-date-to');
@@ -33,6 +34,9 @@ const MESSAGE_SEARCH_PAGE_SIZE = 50; // backend accepts at most 200; use a looka
 let messageSearchOffset = 0;
 let messageSearchHasMore = false;
 let messageSearchLoading = false;
+let messageSearchResultsCache = [];
+let messageSearchActiveIndex = -1;
+let messageSearchJumpPending = false;
 // Short display labels for built-in agents (shown when the selector is collapsed).
 const AGENT_SHORT = {
     default: 'Full', research: 'Research', review: 'Review',
@@ -1212,7 +1216,9 @@ function appendUserMessage(text, images = [], messageId = null, reverted = false
     const div = document.createElement('div');
     div.className = 'message' + (reverted ? ' reverted' : '');
     markTurnElement(div, turnRecord);
-    if (messageId != null) div.dataset.messageId = String(messageId);
+    // attachMessageId() sets the id and adds the Revert/Diff actions. Do not set
+    // dataset.messageId here first: its idempotency guard would then skip the
+    // actions on the reload path (only live turns label pre-existing bubbles).
     if (reverted) div.dataset.reverted = 'true';
     div.innerHTML = `<div class="message-role user">You</div><div class="message-content user-content"></div>`;
     const content = div.querySelector('.message-content');
@@ -1263,7 +1269,7 @@ function appendAssistantMessage(text, messageId = null, reverted = false, turnRe
     const div = document.createElement('div');
     div.className = 'message' + (reverted ? ' reverted' : '');
     markTurnElement(div, turnRecord);
-    if (messageId != null) div.dataset.messageId = String(messageId);
+    // See appendUserMessage: let attachMessageId() own both the id and actions.
     if (reverted) div.dataset.reverted = 'true';
     div.innerHTML =
         `<div class="message-role assistant">CodeAssist</div>` +
@@ -1800,19 +1806,28 @@ function setMessageSearchStatus(text) {
     if (messageSearchStatusEl) messageSearchStatusEl.textContent = text || '';
 }
 
-function resetMessageSearch() {
+function resetMessageSearch({ force = false } = {}) {
+    // A cross-session jump deliberately keeps the search panel alive while
+    // switchSession()/loadMessages() run their normal resets.
+    if (messageSearchJumpPending && !force) return;
     // Bump before returning so an in-flight search can never paint stale hits.
     messageSearchSeq++;
     messageSearchOffset = 0;
     messageSearchHasMore = false;
     messageSearchLoading = false;
+    messageSearchResultsCache = [];
+    messageSearchActiveIndex = -1;
     if (messageSearchMoreBtn) {
         messageSearchMoreBtn.hidden = true;
         messageSearchMoreBtn.disabled = false;
     }
     if (!messageSearchEl) return;
     messageSearchEl.hidden = true;
-    if (messageSearchInputEl) messageSearchInputEl.value = '';
+    if (messageSearchInputEl) {
+        messageSearchInputEl.value = '';
+        messageSearchInputEl.removeAttribute('aria-activedescendant');
+    }
+    if (messageSearchScopeEl) messageSearchScopeEl.value = 'session';
     if (messageSearchRoleEl) messageSearchRoleEl.value = '';
     if (messageSearchDateFromEl) messageSearchDateFromEl.value = '';
     if (messageSearchDateToEl) messageSearchDateToEl.value = '';
@@ -1860,17 +1875,28 @@ function appendSearchSnippet(parent, content, terms, maxLen = 220) {
     if (start + maxLen < text.length) parent.appendChild(document.createTextNode('…'));
 }
 
-function renderMessageSearchResults(results, terms, append = false) {
+function renderMessageSearchResults(results, terms, append = false, startIndex = 0) {
     if (!append) messageSearchResultsEl.innerHTML = '';
-    for (const result of results) {
+    results.forEach((result, i) => {
+        const index = startIndex + i;
         const row = document.createElement('div');
         row.className = 'message-search-result';
-        row.setAttribute('role', 'listitem');
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', 'false');
         const button = document.createElement('button');
         button.type = 'button';
+        button.id = `message-search-result-${index}`;
         button.className = 'message-search-result-btn';
         if (result.id != null) button.dataset.messageId = String(result.id);
         if (result.tool_call_id != null) button.dataset.callId = String(result.tool_call_id);
+        // Global hits carry session_name from the server; labelled so a result
+        // from another session is never mistaken for one in the current thread.
+        if (result.session_name != null) {
+            const sessionLabel = document.createElement('span');
+            sessionLabel.className = 'message-search-result-session';
+            sessionLabel.textContent = String(result.session_name);
+            button.appendChild(sessionLabel);
+        }
         const role = document.createElement('span');
         role.className = 'message-search-result-role';
         role.textContent = result.role || 'message';
@@ -1882,6 +1908,50 @@ function renderMessageSearchResults(results, terms, append = false) {
         button.addEventListener('click', () => jumpToMessageSearchHit(result));
         row.appendChild(button);
         messageSearchResultsEl.appendChild(row);
+    });
+}
+
+function clearMessageSearchActive() {
+    messageSearchActiveIndex = -1;
+    if (messageSearchInputEl) messageSearchInputEl.removeAttribute('aria-activedescendant');
+    if (!messageSearchResultsEl) return;
+    messageSearchResultsEl.querySelectorAll('.message-search-result-btn').forEach((btn) => {
+        btn.classList.remove('active');
+        btn.setAttribute('aria-selected', 'false');
+        const row = btn.closest('.message-search-result');
+        if (row) {
+            row.classList.remove('active');
+            row.setAttribute('aria-selected', 'false');
+        }
+    });
+}
+
+// Wraps around like the command palette: ArrowDown/Up from no selection starts
+// at the first/last result. Enter on a selected row opens it; Enter with no
+// selection keeps the original behaviour of (re)running the search.
+function setMessageSearchActive(index) {
+    const count = messageSearchResultsCache.length;
+    if (!count) return;
+    messageSearchActiveIndex = ((index % count) + count) % count;
+    const buttons = messageSearchResultsEl
+        ? Array.from(messageSearchResultsEl.querySelectorAll('.message-search-result-btn'))
+        : [];
+    buttons.forEach((btn, i) => {
+        const active = i === messageSearchActiveIndex;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        const row = btn.closest('.message-search-result');
+        if (row) {
+            row.classList.toggle('active', active);
+            row.setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+    });
+    const activeBtn = buttons[messageSearchActiveIndex];
+    if (messageSearchInputEl && activeBtn) {
+        messageSearchInputEl.setAttribute('aria-activedescendant', activeBtn.id);
+        if (typeof activeBtn.scrollIntoView === 'function') {
+            activeBtn.scrollIntoView({ block: 'nearest' });
+        }
     }
 }
 
@@ -1891,8 +1961,33 @@ function cssAttrValue(value) {
     return String(value ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-function jumpToMessageSearchHit(result) {
+async function jumpToMessageSearchHit(result) {
     if (!result) return;
+    if (result.session_id && result.session_id !== currentSessionId) {
+        if (controlTurnActive()) {
+            setMessageSearchStatus('Finish the current turn before opening a message in another session.');
+            return;
+        }
+        // switchSessionNow() and loadMessages() call resetMessageSearch() as a
+        // matter of course. Hold the panel open while we navigate, and bump the
+        // sequence so a response still in flight cannot repaint the old view.
+        messageSearchJumpPending = true;
+        messageSearchSeq++;
+        const label = result.session_name || 'that session';
+        setMessageSearchStatus(`Switching to ${label}…`);
+        try {
+            await switchSession(result.session_id);
+        } catch (e) {
+            setMessageSearchStatus(e.message || 'Could not switch session');
+            return;
+        } finally {
+            messageSearchJumpPending = false;
+        }
+    }
+    focusMessageSearchHit(result);
+}
+
+function focusMessageSearchHit(result) {
     let target = null;
     if (result.id != null) {
         target = messagesEl.querySelector(`[data-message-id="${cssAttrValue(result.id)}"]`);
@@ -1930,13 +2025,17 @@ function jumpToMessageSearchHit(result) {
 }
 
 async function runMessageSearch({ append = false } = {}) {
-    if (!messageSearchInputEl || !currentSessionId) return;
+    if (!messageSearchInputEl) return;
+    const globalScope = messageSearchScopeEl?.value === 'all';
+    if (!globalScope && !currentSessionId) return;
     if (append && messageSearchLoading) return;
     const query = messageSearchInputEl.value.trim();
     const terms = messageSearchTerms(query);
     if (!terms.length) {
         messageSearchSeq++;
         messageSearchResultsEl.innerHTML = '';
+        clearMessageSearchActive();
+        messageSearchResultsCache = [];
         clearMessageHighlights();
         if (messageSearchMoreBtn) messageSearchMoreBtn.hidden = true;
         setMessageSearchStatus('Enter a word or phrase to search.');
@@ -1950,8 +2049,10 @@ async function runMessageSearch({ append = false } = {}) {
         messageSearchHasMore = false;
         if (messageSearchMoreBtn) messageSearchMoreBtn.hidden = true;
         if (messageSearchResultsEl) messageSearchResultsEl.innerHTML = '';
+        clearMessageSearchActive();
+        messageSearchResultsCache = [];
         clearMessageHighlights();
-        setMessageSearchStatus('Searching…');
+        setMessageSearchStatus(globalScope ? 'Searching all sessions…' : 'Searching…');
     }
     const requestOffset = messageSearchOffset;
     const seq = ++messageSearchSeq;
@@ -1969,15 +2070,19 @@ async function runMessageSearch({ append = false } = {}) {
         if (role) params.push(`role=${encodeURIComponent(role)}`);
         if (dateFrom) params.push(`date_from=${encodeURIComponent(dateFrom)}`);
         if (dateTo) params.push(`date_to=${encodeURIComponent(dateTo)}`);
-        const path = `/api/sessions/${encodeURIComponent(currentSessionId)}` +
-            `/messages/search?${params.join('&')}`;
+        const path = globalScope
+            ? `/api/sessions/messages/search?${params.join('&')}`
+            : `/api/sessions/${encodeURIComponent(currentSessionId)}` +
+              `/messages/search?${params.join('&')}`;
         const results = await api('GET', path);
         if (seq !== messageSearchSeq) return; // superseded by a newer search or switch
         const fetched = Array.isArray(results) ? results : [];
         const rows = fetched.slice(0, MESSAGE_SEARCH_PAGE_SIZE);
         messageSearchHasMore = fetched.length > MESSAGE_SEARCH_PAGE_SIZE;
         messageSearchOffset = requestOffset + rows.length;
-        renderMessageSearchResults(rows, terms, append);
+        const startIndex = append ? messageSearchResultsCache.length : 0;
+        messageSearchResultsCache = [...messageSearchResultsCache, ...rows];
+        renderMessageSearchResults(rows, terms, append, startIndex);
         if (messageSearchMoreBtn) messageSearchMoreBtn.hidden = !messageSearchHasMore;
         if (!append && !rows.length) {
             setMessageSearchStatus('No messages match that search.');
@@ -2096,7 +2201,7 @@ if (messageSearchCloseBtn) messageSearchCloseBtn.addEventListener('click', reset
 if (messageSearchMoreBtn) {
     messageSearchMoreBtn.addEventListener('click', () => runMessageSearch({ append: true }));
 }
-for (const filterEl of [messageSearchRoleEl, messageSearchDateFromEl, messageSearchDateToEl]) {
+for (const filterEl of [messageSearchScopeEl, messageSearchRoleEl, messageSearchDateFromEl, messageSearchDateToEl]) {
     if (!filterEl) continue;
     filterEl.addEventListener('change', () => {
         if (messageSearchInputEl?.value.trim()) runMessageSearch();
@@ -2104,15 +2209,31 @@ for (const filterEl of [messageSearchRoleEl, messageSearchDateFromEl, messageSea
 }
 if (messageSearchInputEl) {
     messageSearchInputEl.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
+        const count = messageSearchResultsCache.length;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            if (!count) return;
             e.preventDefault();
-            runMessageSearch();
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+            const from = messageSearchActiveIndex < 0
+                ? (step > 0 ? -1 : 0)
+                : messageSearchActiveIndex;
+            setMessageSearchActive(from + step);
+        } else if ((e.key === 'Home' || e.key === 'End') && messageSearchActiveIndex >= 0) {
+            e.preventDefault();
+            setMessageSearchActive(e.key === 'Home' ? 0 : count - 1);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const hit = messageSearchResultsCache[messageSearchActiveIndex];
+            if (hit) jumpToMessageSearchHit(hit);
+            else runMessageSearch();
         } else if (e.key === 'Escape') {
             e.preventDefault();
-            resetMessageSearch();
+            resetMessageSearch({ force: true });
             inputEl.focus();
         }
     });
+    // Editing the query invalidates a keyboard selection so Enter searches again.
+    messageSearchInputEl.addEventListener('input', () => clearMessageSearchActive());
 }
 
 // escapeHtml is the shared helper loaded from /static/shared/escapeHtml.js
@@ -2717,15 +2838,36 @@ async function showMessageDiff(messageId) {
         const data = await api('GET', `/api/sessions/${currentSessionId}/messages/${messageId}/diff`);
         const files = data.files || [];
         const restorePoints = data.restore_points || [];
+        const patches = data.patches || [];
         if (!files.length && !restorePoints.length) {
             showStatus('No file changes recorded for this message.', 'info');
             return;
         }
-        const rows = files.map((f) => {
+        // A captured patch supersedes the old preview for the same path. Paths
+        // with no patch (older messages, reads) keep their preview/metadata row.
+        const patchedPaths = new Set(
+            patches.filter((p) => p.patch != null).map((p) => p.file_path)
+        );
+        const patchRows = patches.filter((p) => p.patch != null).map((p) => {
+            const head = `<div class="diff-file-head"><code>${escapeHtml(p.file_path || '')}</code><span class="diff-file-meta">unified patch</span></div>`;
+            if (!p.patch) {
+                return `<div class="diff-file">${head}<div class="diff-preview-empty">No textual changes recorded.</div></div>`;
+            }
+            const body = String(p.patch).replace(/\n$/, '').split('\n').map((line) => {
+                let cls = 'diff-line-context';
+                if (line.startsWith('+++') || line.startsWith('---')) cls = 'diff-line-header';
+                else if (line.startsWith('@@')) cls = 'diff-line-hunk';
+                else if (line.startsWith('+')) cls = 'diff-line-add';
+                else if (line.startsWith('-')) cls = 'diff-line-del';
+                return `<div class="${cls}">${escapeHtml(line)}</div>`;
+            }).join('');
+            return `<div class="diff-file">${head}<div class="diff-patch">${body}</div></div>`;
+        }).join('');
+        const rows = files.filter((f) => !patchedPaths.has(f.file_path)).map((f) => {
             const preview = f.content_preview ? `<pre class="diff-preview-block">${escapeHtml(String(f.content_preview))}</pre>` : '<div class="diff-preview-empty">No preview captured.</div>';
             return `<div class="diff-file"><div class="diff-file-head"><code>${escapeHtml(f.file_path || '')}</code><span class="diff-file-meta">${escapeHtml(f.action || '')}${f.size_bytes != null ? ` · ${Number(f.size_bytes)} bytes` : ''}</span></div>${preview}</div>`;
         }).join('');
-        const restoreRows = restorePoints.map((p) => {
+        const restoreRows = restorePoints.filter((p) => !patchedPaths.has(p.file_path)).map((p) => {
             const meta = `${escapeHtml(p.action || 'write')}${p.size_bytes != null ? ` · ${Number(p.size_bytes)} bytes` : ''}${p.existed ? '' : ' · created'}`;
             return `<div class="diff-file"><div class="diff-file-head"><code>${escapeHtml(p.file_path || '')}</code><span class="diff-file-meta">${meta}</span></div></div>`;
         }).join('');
@@ -2735,7 +2877,7 @@ async function showMessageDiff(messageId) {
             <p class="restore-note">Rewinds these files to their state before the write/edit calls. A dry run checks for conflicts first; the restore is all-or-nothing.</p>
             <div id="restore-plan"></div>
         </div>` : '';
-        const body = `<div class="diff-modal"><p class="diff-modal-meta">Message <code>${escapeHtml(String(messageId).slice(0,8))}</code>${data.reverted ? ' · <span class="revert-pill">reverted</span>' : ''}</p>${rows}${restoreRows}${restoreUi}</div>`;
+        const body = `<div class="diff-modal"><p class="diff-modal-meta">Message <code>${escapeHtml(String(messageId).slice(0,8))}</code>${data.reverted ? ' · <span class="revert-pill">reverted</span>' : ''}</p>${patchRows}${rows}${restoreRows}${restoreUi}</div>`;
         const bd = openModal(`<h3 class="modal-title">Message diff</h3>${body}`, `<button class="modal-btn primary" id="diff-close-btn">Close</button>`);
         bd.querySelector('#diff-close-btn').addEventListener('click', () => bd.remove());
         const restoreBtn = bd.querySelector('#diff-restore-btn');

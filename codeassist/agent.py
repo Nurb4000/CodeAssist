@@ -1081,12 +1081,14 @@ class Agent:
                 await KnowledgeBase.discard_restore_point(point_id)
                 return
             path = resolve_restore_path(file_path, await self._restore_workspace())
-            if path.is_file():
-                content = path.read_bytes()
-                after_hash, after_size = hash_file_bytes(content), len(content)
-            else:
-                after_hash, after_size = None, None
-            await KnowledgeBase.complete_restore_point(point_id, after_hash, after_size)
+            content = path.read_bytes() if path.is_file() else None
+            after_hash = hash_file_bytes(content) if content is not None else None
+            after_size = len(content) if content is not None else None
+            # The postimage bytes are used only to derive the unified patch;
+            # complete_restore_point() discards them after computing it.
+            await KnowledgeBase.complete_restore_point(
+                point_id, after_hash, after_size, after_content=content
+            )
         except Exception:  # noqa: BLE001 — finalization must never break a turn
             log.debug("Failed to complete restore point %s", point_id, exc_info=True)
 

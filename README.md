@@ -30,7 +30,9 @@ cp config.docker.toml config.toml
 WORKSPACE=~/Projects/myapp docker compose up --build
 ```
 
-The server starts at `http://localhost:8090`. Session history persists across restarts via a Docker volume.
+The server starts at `http://localhost:8090`. The Docker volume holds the database and runtime state
+(session history, checkpoints, revert state, restore points, PTY metadata/buffers); see
+[Restart and recovery](#restart-and-recovery-current-behavior) for exactly what returns after a restart.
 
 **Port configuration:** The container reads the port from `config.toml` (default: 8090). This avoids conflicts with common tools like Portainer (which uses 8000). To use a different port, edit it in `config.toml` or override with environment variables:
 
@@ -183,16 +185,16 @@ CodeAssist automatically manages context window limits during long sessions:
 - **Persisted context checkpoints**: The compacted transcript is saved to a derived cache, so reopening or restarting a session resumes from it instead of replaying and re-summarizing the full history. The raw `messages` rows are never modified, and a checkpoint is discarded automatically if the history or the prompt/compaction settings have changed since it was saved.
 - **Accurate telemetry**: The UI updates the gauge from the provider's reported prompt tokens, and `compacted` is emitted only when the request actually shrank
 - **Smart truncation**: Tool output truncation preserves error/traceback lines for debugging
-- **Staged revert / redo / per-message diff**: Revert can be staged non-destructively at any message, committed to a redo stack, cleared, or redone. Per-message diff shows recorded file snapshot previews; staged revert currently affects session history/context, not filesystem state.
+- **Staged revert / redo / per-message diff**: Revert can be staged non-destructively at any message, committed to a redo stack, cleared, or redone. Per-message diff renders a unified git-style patch for recorded `write`/`edit` calls (with metadata rows for older snapshots); staged revert affects session history/context, not filesystem state.
 - **Worktree + persistent PTY tools**: Dedicated `worktree` tool for git worktree list/create/remove/prune, and `pty` tool for persistent interactive terminal sessions across tool calls. PTY output streams to the UI as live `pty_output` websocket events; PTY metadata/output buffers persist across CodeAssist restarts, and live processes lost on restart are reported as recovered metadata only.
 - **Code Mode (`execute`)**: Confined Node.js `vm` runtime for composing multiple tool calls in one JavaScript program. Tools are exposed as `tools.<name>({ ... })`, with `search()`/`tools.search()` for catalog discovery. No fetch/imports/filesystem/process/timers. Normal tool registry validation and permission checks apply, confirmation-required tools are denied inside execute, and nested tool progress is streamed to the UI. The Docker image includes Node.js for this runtime.
 - **Worktree-aware sessions**: Sessions can be bound to a workspace/worktree path inside the configured workspace. The sidebar can create sessions against a selected worktree, session APIs expose/update `workspace`, and an idle WebSocket session can switch workspace with `set_workspace`.
 - **UI theming/keybinds**: Light/dark theme toggle and configurable keyboard shortcuts persisted in browser local storage. The keybinds dialog includes conflict detection, normalization, aria labels/descriptions, focus trapping, and keyboard-accessible save/reset/cancel behavior.
 - **Queue or steer follow-ups**: The input bar stays usable during a turn. **Queue** delivers the message after the current turn finishes; **Steer** injects it at the next safe loop boundary to redirect the current task.
 - **Deferred controls**: Session/agent switches, compaction, undo/redo, and staged-revert actions clicked mid-turn are queued behind a visible, cancellable pending-actions badge until an explicit server idle boundary. **Stop** stays immediate.
-- **Paginated message search**: `Ctrl/Cmd+Shift+F` opens in-session search with role/date filters and **Load more** paging (50 per page).
-- **File restore points**: `write`/`edit` tool calls record preimages so a message's Diff dialog can offer an explicit, all-or-nothing **Restore files from this turn** action with conflict checks and workspace confinement. Conversation revert remains separate.
-- **Experimental read-only worker daemon**: An optional workstation daemon can bind to a session and execute only `read`, `glob`, and `grep` against its local workspace. It uses a separate bearer token, retains the normal permission/confirmation flow, and never runs write/shell tools remotely.
+- **Paginated message search**: `Ctrl/Cmd+Shift+F` opens message search with a **This session / All sessions** scope, role/date filters, arrow-key result navigation, and **Load more** paging (50 per page).
+- **File restore points**: `write`/`edit` tool calls capture preimages and compute a unified patch at completion time, so a message's Diff dialog can show the patch and offer an explicit, all-or-nothing **Restore files from this turn** action with conflict checks and workspace confinement. Raw file bytes are never returned by an API. Conversation revert remains separate.
+- **Experimental read-only worker daemon**: An optional workstation daemon can bind to a session and execute only `read`, `glob`, and `grep` against its local workspace. It uses a separate bearer token, retains the normal permission/confirmation flow, and never runs write/shell tools remotely. Worker bindings are in-memory only and must be re-established after a server restart.
 - **Unattended automations**: Cron, interval, and event-triggered prompt/shell jobs managed in Admin, with run-now testing and append-only run history. Disabled by default; shell actions are separately gated by `[automations].allow_shell`.
 
 Configuration in `config.toml`:
@@ -212,6 +214,26 @@ extends it with only the newer messages. The button is unavailable while a turn 
 streaming and is non-destructive: undo, rollback, export and the visible transcript
 keep working against the full message history. This is distinct from the *budget
 rollover* described below, which does rewrite history.
+
+### Restart and recovery (current behavior)
+
+State lives under `CODEASSIST_DATA_DIR` (`data/` by default, a Docker named volume in the recommended
+setup) and in your mounted workspace. After a server restart:
+
+- **Durable:** sessions, titles/pins, agent choices, workspace bindings, messages (including partial
+  text saved if a turn was cancelled or the server crashed mid-stream), attachments, the message
+  search index, context checkpoints, staged and committed revert state with redo stacks, and
+  write/edit restore-point metadata with preimages and generated patches. Oversized tool outputs are
+  files under the workspace.
+- **Metadata only:** PTY sessions are marked lost; saved output buffers stay on disk but are shown as
+  a byte count, not replayed into the new terminal. **Recreate** starts a fresh process using the
+  persisted command, cwd, and dimensions — not the original environment.
+- **Not durable:** live PTY processes, WebSocket connections, in-flight turns and their stream state,
+  session-scoped trust, and worker-daemon bindings. A worker must reconnect and re-register before it
+  can route calls; queued controls and pending tool calls are never replayed.
+
+Exporting a session is the portable backup mechanism; see
+[Import and export sessions](docs/user-guide.md#import-and-export-sessions).
 
 ### Session budget and rollover
 
@@ -538,9 +560,10 @@ See `docs/knowledge-base-quickref.md` for full API reference.
 
 ### Built-in tools (selected)
 
-The registered tool set depends on configuration (Code Mode, skills, LSP, MCP, plugins). Enumerate
-the live set with `GET /api/tools/list`, or inspect `create_registry()` in
-`codeassist/tools/__init__.py`.
+The default registry exposes <!-- COUNT:tools -->36<!-- /COUNT:tools --> tools; the live set
+depends on configuration (Code Mode, skills, LSP, MCP, plugins). Enumerate it with
+`GET /api/tools/list`, or inspect `create_registry()` in `codeassist/tools/__init__.py`.
+This number is generated by `scripts/update_doc_counts.py` — do not hand-edit it.
 
 | Tool | Description |
 |------|-------------|
@@ -621,8 +644,9 @@ Skills are reusable, guided workflows that extend CodeAssist's capabilities. The
 
 **Using skills:** Type the slash command (e.g., `/review`, `/music`) in chat to invoke a skill. You can also mention the skill by name naturally (e.g., "review this code" or "help me debug this").
 
-**Built-in coding skills (selected):** The shipped set lives in `codeassist/skills/`; workspace
-skills in `runtime/skills/` can shadow or extend it.
+**Built-in coding skills (selected):** <!-- COUNT:skills -->18<!-- /COUNT:skills --> shipped
+markdown files live in `codeassist/skills/`; workspace skills in `runtime/skills/` can shadow
+or extend them. Generated by `scripts/update_doc_counts.py`.
 
 | Skill | Slash | Purpose |
 |-------|-------|---------|
@@ -754,7 +778,7 @@ CodeAssist/
 │   ├── skills/                # Custom skill markdown files
 │   └── custom_tools/          # Custom tool Python files
 ├── codeassist/static/        # Web UI
-├── tests/                   # Test suite (run test_runner for current totals)
+├── tests/                   # Test suite (<!-- COUNT:tests -->1556<!-- /COUNT:tests --> tests via test_runner default target)
 ├── Dockerfile               # Container image definition
 ├── docker-compose.yml       # One-command Docker startup
 ├── config.toml              # Your config (gitignored)

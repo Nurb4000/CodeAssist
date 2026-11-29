@@ -17,6 +17,7 @@ from codeassist.routes.sessions import (
     get_message_diff,
     restore_message_files,
     rollback_session,
+    search_all_messages,
     search_messages,
     undo_session,
 )
@@ -129,6 +130,38 @@ async def test_search_messages_applies_role_and_date_filters():
     assert not await search_messages(session.id, q="filtered", date_to="2019-01-01")
 
 
+@pytest.mark.asyncio
+async def test_search_all_messages_spans_sessions_with_bare_list():
+    """Global search is additive: bare array rows plus a session label."""
+    await init_db()
+    one = await Session.create("global-one")
+    two = await Session.create("global-two")
+    await one.add_message("user", "shared needle alpha")
+    await two.add_message("assistant", "shared needle beta")
+
+    results = await search_all_messages(q="shared", limit=10)
+    assert isinstance(results, list)
+    assert {row["session_id"] for row in results} == {one.id, two.id}
+    assert {row["session_name"] for row in results} == {"global-one", "global-two"}
+    assert {row["role"] for row in results} == {"user", "assistant"}
+
+
+@pytest.mark.asyncio
+async def test_search_all_messages_reuses_validation_and_filters():
+    await init_db()
+    for kwargs in ({"q": ""}, {"q": "ok", "limit": 0}, {"q": "ok", "role": "admin"}):
+        with pytest.raises(HTTPException) as excinfo:
+            await search_all_messages(**kwargs)
+        assert excinfo.value.status_code == 400
+
+    session = await Session.create("global-filter")
+    await session.add_message("user", "filter needle user")
+    await session.add_message("assistant", "filter needle assistant")
+    roles = await search_all_messages(q="filter", role="ASSISTANT")
+    assert len(roles) == 1
+    assert roles[0]["role"] == "assistant"
+
+
 def test_end_turn_is_idempotent_when_never_started():
     """A finally that ends a turn which was never registered (e.g. a crash before
     start_turn) must not raise -- discard is a no-op for missing ids."""
@@ -186,6 +219,40 @@ async def test_diff_includes_restore_point_metadata_only(tmp_path):
         "existed": True,
     }]
     assert "content" not in diff["restore_points"][0]
+
+
+@pytest.mark.asyncio
+async def test_diff_exposes_unified_patch_text_only(tmp_path):
+    from codeassist.knowledge import KnowledgeBase
+
+    target = tmp_path / "patch.txt"
+    target.write_bytes(b"after\n")
+    session, message_id, point_id = await _restore_fixture(
+        tmp_path, file_path=target, before=b"before\n", after=b"after\n"
+    )
+    await KnowledgeBase.complete_restore_point(point_id, after_content=b"after\n")
+
+    diff = await get_message_diff(session.id, message_id)
+    patch = diff["patches"][0]
+    assert patch["file_path"] == str(target)
+    assert patch["available"] is True
+    assert patch["patch"].startswith(f"--- a/{target}")
+    assert "-before" in patch["patch"] and "+after" in patch["patch"]
+    assert "content" not in patch
+    for row in diff["restore_points"]:
+        assert "content" not in row
+        assert "patch" not in row
+
+
+@pytest.mark.asyncio
+async def test_diff_reports_legacy_points_without_a_patch(tmp_path):
+    target = tmp_path / "legacy.txt"
+    target.write_bytes(b"after")
+    session, message_id, _ = await _restore_fixture(tmp_path, file_path=target)
+
+    diff = await get_message_diff(session.id, message_id)
+    assert diff["patches"][0]["available"] is False
+    assert diff["patches"][0]["patch"] is None
 
 
 @pytest.mark.asyncio

@@ -530,6 +530,46 @@ class TestFullTextSearch:
         assert not await KnowledgeBase.fulltext_search_messages(first.id, "elsewhere")
 
     @pytest.mark.asyncio
+    async def test_fulltext_search_messages_global_mode(self):
+        """session_id=None spans sessions and adds a session_name label."""
+        await init_db()
+        first = await Session.create("Global A")
+        other = await Session.create("Global B")
+        await first.add_message("user", "global needle one")
+        await other.add_message("assistant", "global needle two")
+
+        results = await KnowledgeBase.fulltext_search_messages(None, "global needle")
+        assert {row["session_id"] for row in results} == {first.id, other.id}
+        assert {row["session_name"] for row in results} == {"Global A", "Global B"}
+
+        scoped = await KnowledgeBase.fulltext_search_messages(
+            first.id, "global needle"
+        )
+        assert len(scoped) == 1
+        assert "session_name" not in scoped[0]
+
+    @pytest.mark.asyncio
+    async def test_global_search_fallback_keeps_filters_and_labels(self):
+        """The LIKE path must agree with FTS when searching without a session."""
+        from codeassist.session import get_db
+
+        await init_db()
+        first = await Session.create("Fallback Global A")
+        other = await Session.create("Fallback Global B")
+        await first.add_message("user", "fallback needle user")
+        await other.add_message("assistant", "fallback needle assistant")
+        async with get_db() as db:
+            await db.execute("DROP TABLE message_search")
+            await db.commit()
+
+        results = await KnowledgeBase.fulltext_search_messages(
+            None, "fallback", role="assistant"
+        )
+        assert len(results) == 1
+        assert results[0]["session_name"] == "Fallback Global B"
+        assert results[0]["role"] == "assistant"
+
+    @pytest.mark.asyncio
     async def test_message_search_triggers_keep_index_in_sync(self):
         """INSERT/UPDATE/DELETE on messages must keep message_search current."""
         from codeassist.session import get_db

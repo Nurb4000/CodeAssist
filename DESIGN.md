@@ -93,7 +93,7 @@ CodeAssist/
 │   ├── create_skill.py, create_tool.py
 ├── codeassist/static/             # Web UI
 │   ├── index.html, style.css, app.js
-├── tests/                    # Python + JS tests; run test_runner for current totals
+├── tests/                    # Python + JS tests (<!-- COUNT:tests -->1556<!-- /COUNT:tests --> via test_runner default target)
 │   ├── conftest.py, test_agent.py, test_config.py, test_llm.py
 │   ├── test_session.py, test_session_manager.py, test_agents.py
 │   ├── test_routes.py, test_skills.py, test_trust_registry.py
@@ -497,7 +497,7 @@ selector. See `docs/user-guide.md` for the current UI walkthrough.
 | Protocols | MCP, LSP, ACP | MCP client, LSP client (full implementation) |
 | UI | TUI + Web + Desktop | Web only |
 | Database | SQLite + Drizzle | SQLite + aiosqlite |
-| Tools | 41+ with permissions | Registry-built tool set with trust/approval; enumerate it via `GET /api/tools/list` |
+| Tools | 41+ with permissions | Registry-built tool set with trust/approval (default: <!-- COUNT:tools -->36<!-- /COUNT:tools -->); enumerate it via `GET /api/tools/list` |
 | Agent types | build, plan, general, custom | Built-in agents plus user-defined agents (see `codeassist/agents.py`) |
 | Git integration | Snapshots, diffs, reverts | Shell-based + git_snapshot tool |
 | Config | JSONC with schema | TOML |
@@ -506,7 +506,7 @@ selector. See `docs/user-guide.md` for the current UI walkthrough.
 | Parallel tools | Sequential | Parallel via asyncio.gather() |
 | SSRF protection | N/A (local only) | Full DNS validation, internal TLD blocking |
 | Custom tools | N/A | User-written Python files auto-discovered |
-| Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` and configured workspace directories |
+| Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` (shipped: <!-- COUNT:skills -->18<!-- /COUNT:skills -->) and configured workspace directories |
 | Plugins | N/A | Python modules with hooks |
 | Cost tracking | N/A | Real-time token budget enforcement |
 | Workers | N/A | Local workstation daemon (planned) |

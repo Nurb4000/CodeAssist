@@ -61,11 +61,17 @@
         <main id="chat-area">
             <div id="message-search" class="message-search" hidden>
                 <div class="message-search-row">
-                    <input type="search" id="message-search-input" placeholder="Search messages in this session..." aria-label="Search messages in this session">
-                    <button type="button" id="message-search-btn" title="Search (Enter)">Search</button>
+                    <input type="search" id="message-search-input" placeholder="Search messages (this session or all)..." aria-label="Search messages" aria-controls="message-search-results" aria-autocomplete="list">
+                    <button type="button" id="message-search-btn" title="Search (Enter with no result selected)">Search</button>
                     <button type="button" id="message-search-close" title="Close search (Esc)" aria-label="Close search">&times;</button>
                 </div>
                 <div class="message-search-filters">
+                    <label for="message-search-scope">Scope
+                        <select id="message-search-scope">
+                            <option value="session">This session</option>
+                            <option value="all">All sessions</option>
+                        </select>
+                    </label>
                     <label for="message-search-role">Role
                         <select id="message-search-role">
                             <option value="">All roles</option>
@@ -82,7 +88,7 @@
                     </label>
                 </div>
                 <div id="message-search-status" class="message-search-status" aria-live="polite"></div>
-                <div id="message-search-results" class="message-search-results" role="list" aria-label="Search results"></div>
+                <div id="message-search-results" class="message-search-results" role="listbox" aria-label="Search results (use arrow keys then Enter to open)"></div>
                 <button type="button" id="message-search-more" class="message-search-more" aria-controls="message-search-results" hidden>Load more</button>
             </div>
             <div id="messages" role="log" aria-live="polite" aria-atomic="false"></div>
