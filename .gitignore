@@ -22,8 +22,16 @@ docs/*_REVIEW*.md
 docs/DOCKER_TEST_LOG*.md
 docs/KB_REVIEW*.md
 
+# Internal bug findings / reviews (repo-root). Never pushed — may contain
+# internal paths, repro steps, and security context.
+findings/
+
 # Local-only git tooling (guardrail hook); not shipped.
 hooks/
+
+# Local-only runtime state (skills cache, custom tools, generated artifacts);
+# regenerates on demand — keep out of the repo to reduce noise.
+runtime/
 
 # Frontend test tooling (see tests/js/ and package.json)
 node_modules/
