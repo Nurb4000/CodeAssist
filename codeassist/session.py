@@ -50,7 +50,7 @@ def __getattr__(name: str) -> Path:  # PEP 562: module-level lazy attribute
         return _resolve_db_path()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 
 class _DBPool:
@@ -273,6 +273,10 @@ async def init_db():
         if current_version < 22:
             await _add_v22_tables(db)
             current_version = 22
+
+        if current_version < 23:
+            await _add_v23_columns(db)
+            current_version = 23
 
         await db.execute(
             "INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)",
@@ -1002,6 +1006,7 @@ async def _add_v22_tables(db):
             size_bytes INTEGER,
             after_hash TEXT,
             after_size INTEGER,
+            patch TEXT,
             created_at TEXT NOT NULL
         )
     """)
@@ -1020,6 +1025,20 @@ async def _add_v22_tables(db):
     for idx in indexes:
         await db.execute(idx)
     await db.commit()
+
+
+async def _add_v23_columns(db):
+    """Add the computed unified patch to v22 restore points.
+
+    The patch is generated at tool-completion time from the preimage already
+    stored in ``content`` and the transient postimage. Raw postimage bytes are
+    never persisted, and existing v22 rows simply get a NULL patch.
+    """
+    cursor = await db.execute("PRAGMA table_info(file_restore_points)")
+    columns = {row[1] for row in await cursor.fetchall()}
+    if "patch" not in columns:
+        await db.execute("ALTER TABLE file_restore_points ADD COLUMN patch TEXT")
+        await db.commit()
 
 
 async def _ensure_fts5_tables():

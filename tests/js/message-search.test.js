@@ -233,6 +233,92 @@ test('search requests a lookahead page and Load more appends the next page', asy
   assert.deepEqual(env.errors, []);
 });
 
+test('all-sessions scope calls the global endpoint and labels hits', async () => {
+  const env = await boot({
+    fixtures: {
+      ...fixtures(),
+      '/api/sessions/messages/search': [
+        { id: 'u2', role: 'user', session_id: 'session-2', session_name: 'two', content: 'needle from two' },
+      ],
+    },
+  });
+  env.document.getElementById('message-search-scope').value = 'all';
+  await search(env, 'needle');
+
+  const global = env.requests.filter((r) => r.includes('/api/sessions/messages/search?'));
+  assert.equal(global.length, 1, 'the global endpoint was called');
+  assert.ok(!global[0].includes('/session-1/'), 'no session id is in the global path');
+  const label = env.document.querySelector('.message-search-result-session');
+  assert.ok(label, 'global hits carry a session label');
+  assert.equal(label.textContent, 'two');
+  assert.deepEqual(env.errors, []);
+});
+
+test('arrow keys select results and Enter opens the selected hit', async () => {
+  const env = await boot({
+    fixtures: fixtures([
+      { id: 'u1', role: 'user', content: 'needle first' },
+      { id: 'a1', role: 'assistant', content: 'needle second' },
+    ]),
+  });
+  await search(env, 'needle');
+  const input = env.document.getElementById('message-search-input');
+  const key = (k) => input.dispatchEvent(new env.window.KeyboardEvent('keydown', {
+    key: k, bubbles: true, cancelable: true,
+  }));
+  const activeId = () => input.getAttribute('aria-activedescendant');
+
+  key('ArrowDown');
+  assert.equal(activeId(), 'message-search-result-0');
+  assert.equal(env.document.querySelectorAll('.message-search-result-btn.active').length, 1);
+  key('ArrowDown');
+  assert.equal(activeId(), 'message-search-result-1');
+  key('ArrowUp');
+  assert.equal(activeId(), 'message-search-result-0');
+  key('End');
+  assert.equal(activeId(), 'message-search-result-1');
+  key('Home');
+  assert.equal(activeId(), 'message-search-result-0');
+
+  key('Enter');
+  const first = env.document.querySelector('#messages [data-message-id="u1"]');
+  assert.ok(first.classList.contains('message-search-hit'), 'Enter jumps to the selected hit');
+
+  // Typing clears the selection so Enter searches again instead of jumping.
+  input.value = 'needle again';
+  input.dispatchEvent(new env.window.Event('input', { bubbles: true }));
+  assert.equal(input.hasAttribute('aria-activedescendant'), false);
+  const before = env.requests.filter((r) => r.includes('/messages/search?')).length;
+  key('Enter');
+  await gap();
+  assert.ok(env.requests.filter((r) => r.includes('/messages/search?')).length > before);
+  assert.deepEqual(env.errors, []);
+});
+
+test('a global hit switches sessions before highlighting the message', async () => {
+  const env = await boot({
+    fixtures: {
+      ...fixtures(),
+      '/api/sessions/messages/search': [
+        { id: 'u2', role: 'user', session_id: 'session-2', session_name: 'two', content: 'needle from two' },
+      ],
+    },
+  });
+  // Open the panel explicitly: search() runs the query but does not unhide it.
+  env.document.getElementById('search-messages-btn').click();
+  env.document.getElementById('message-search-scope').value = 'all';
+  await search(env, 'needle');
+  env.document.querySelector('.message-search-result-btn').click();
+  await gap(80);
+
+  const anchor = env.document.querySelector('#messages [data-message-id="u2"]');
+  assert.ok(anchor, 'the other session transcript was loaded');
+  assert.ok(anchor.classList.contains('message-search-hit'), 'the hit is highlighted there');
+  assert.equal(env.document.getElementById('message-search').hidden, false,
+    'the search panel survives the session switch');
+  assert.deepEqual(env.errors, []);
+});
+
 test('changing a filter restarts search with role and date params', async () => {
   const env = await boot({ fixtures: fixtures([]) });
   await search(env, 'needle');

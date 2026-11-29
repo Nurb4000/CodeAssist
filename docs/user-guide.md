@@ -27,6 +27,7 @@ document is the overview; this guide is the walkthrough.
 13. [Tool Manager](#tool-manager)
 14. [Skills in chat](#skills-in-chat)
 15. [Keyboard shortcuts & small behaviors](#keyboard-shortcuts--small-behaviors)
+16. [Restart and recovery](#restart-and-recovery)
 
 ---
 
@@ -105,6 +106,9 @@ work.
   name. Hover the truncation to read the full summary.
 - **Delete** — click the trash icon. The session is removed from the list; if it was the open
   session, the chat area returns to the welcome screen.
+
+Sessions are stored in the database, so the list, titles, pins, agent choices, workspace bindings,
+and messages reload after a server restart. See [Restart and recovery](#restart-and-recovery).
 
 ## Switching agents (the mode selector)
 
@@ -195,6 +199,9 @@ After you send a message, the agent works through it using tools. You watch this
   below and "Context window management" in the README for the thresholds.
 - **Continue** — when a multi-step task finishes (or needs more input), a Continue control lets you
   prompt the agent to carry on without re-typing full instructions.
+- **Interrupted turns** — if a turn is cancelled or the server crashes mid-stream, the partial
+  assistant message already written to the database stays in the history. No active stream resumes
+  after a restart, and queued controls or pending tool calls are not replayed.
 
 ## Thinking blocks (reasoning models)
 
@@ -259,10 +266,12 @@ CodeAssist supports a non-destructive staged revert workflow for conversation hi
 - **Redo** — after a committed revert, **Redo** restores the most recently committed reverted
   messages. Starting a new user message on a staged/committed-reverted timeline commits the staged
   revert and clears redo, creating a new branch.
-- **Per-message diff** — the **Diff** action shows file snapshot previews recorded for that message.
-  Snapshots are captured when `write`/`edit`/`read` tools run, so they are available as soon as the
-  turn completes; this is a snapshot/metadata diff view, not a unified git patch. Files without
-  recorded snapshots show no per-message diff.
+- **Per-message diff** — the **Diff** action shows a unified git-style patch for each `write`/`edit`
+  tool call recorded for that message: `---`/`+++` headers, `@@` hunk markers, and `+`/`-` lines.
+  The patch is generated when the tool completes from the captured preimage and the file content
+  immediately after the edit; raw file bytes are discarded and never returned by an API. Older
+  sessions recorded before patch generation was added fall back to a short metadata row (path,
+  action, size) instead. Binary edits and identical before/after content have no patch.
 - **Restore files from this turn** — when a message has recorded write/edit restore points, the Diff
   dialog offers a restore action. It first shows a dry-run plan with the files to rewrite/delete, a
   git-status hint for each, and any conflicts. Restoring is all-or-nothing: if a file changed since
@@ -513,18 +522,23 @@ tool error rather than silently executing on the server.
 This is an early routing slice: it has no separate UI binding flow and no remote write/shell/git/pty
 execution.
 
-## Searching messages in a session
+## Searching messages
 
 Press **Ctrl/Cmd+Shift+F** (or the footer search button) to open the message search bar. Results are
-searched with the session's full-text index; the message rendering is the same safe DOM renderer as
-the transcript, so message text is never injected as HTML.
+searched with the full-text index; the message rendering is the same safe DOM renderer as the
+transcript, so message text is never injected as HTML.
 
+- Use the scope selector to search **This session** (the default) or **All sessions**. Global results
+  carry a session label and clicking one switches to that session before jumping to the hit.
 - Results arrive in pages of 50. When another page is available, **Load more** appends it without
   clearing the first page; a lookahead row determines when the button is shown.
 - Narrow results by **role** (You / Assistant / Tool) and by an ISO **From**/**To** date. Changing a
   filter reruns the search from the first page. Dates use the message timestamp's calendar date.
-- Click a result to jump to that bubble (or its collapsed Work step for tool messages) and briefly
-  highlight it. Switching sessions clears results, filters, and highlights.
+- Use **↑**/**↓** to select a result (**Home**/**End** jump to the first/last on the page) and
+  **Enter** to jump to the selected one. With no result selected, **Enter** runs the search again.
+  Typing clears the selection. Clicking a result jumps to that bubble (or its collapsed Work step for
+  tool messages) and briefly highlights it. When you deliberately switch sessions the results,
+  filters, and highlights are cleared; jumping to a global hit preserves them.
 
 ## Keyboard shortcuts & small behaviors
 
@@ -536,6 +550,7 @@ the transcript, so message text is never injected as HTML.
 | Toggle sidebar | **Ctrl/Cmd+B** (configurable) |
 | Command palette | **Ctrl/Cmd+K** (configurable) |
 | Search messages | **Ctrl/Cmd+Shift+F** (configurable) |
+| Navigate search results | **↑**/**↓**, **Home**/**End** in the search box; **Enter** to jump |
 | Rename a session | Hover the row → click the **pencil** → Enter to save, Escape to cancel |
 | Pin / unpin a session | Hover the row → click the **pin** icon |
 | Export a session | Hover the row → click the **export** icon |
@@ -547,3 +562,24 @@ the transcript, so message text is never injected as HTML.
 | Save a context checkpoint | Sidebar footer **Compact context** button (queued until an active turn finishes) |
 | Refresh all admin data | Admin header **⟳** button |
 | Jump to an admin section | Click a link in the admin sidebar nav |
+
+## Restart and recovery
+
+State is stored under `CODEASSIST_DATA_DIR` (`data/` by default, or a Docker named volume in the
+recommended setup) and in your mounted workspace. When the server restarts:
+
+- **Returns automatically:** the session list with titles, pins, agent choices, workspace bindings,
+  and messages — including partial assistant text saved when a turn was cancelled or the server
+  crashed mid-stream. Also durable: attachments, the message search index, compacted context
+  checkpoints, staged/committed reverts with redo stacks, and write/edit restore-point metadata
+  with preimages and generated patches. Oversized tool outputs remain as files in the workspace.
+- **Recoverable but needs an action:** PTY sessions come back marked **lost**. Their saved command,
+  cwd, and dimensions are kept, and a **Recreate** button starts a fresh process with those settings;
+  the original process and its environment are gone, and buffered output is shown only as a byte
+  count rather than replayed into the new terminal.
+- **Does not return:** WebSocket connections, active streams, in-flight tool calls, queued controls,
+  session-scoped trust, and worker-daemon bindings (a worker must reconnect and re-register before it
+  can route calls). Nothing that was pending is replayed; send the request again after the restart.
+
+For a portable backup or a move between machines, export the session as JSON
+([Import and export sessions](#import-and-export-sessions)).

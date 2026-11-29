@@ -30,6 +30,44 @@ def _search_date(value: str | None, field: str) -> date | None:
         ) from exc
 
 
+def _validate_message_search(
+    q: str,
+    limit: int,
+    offset: int,
+    role: str | None,
+    date_from: str | None,
+    date_to: str | None,
+) -> tuple[str, str | None, str | None, str | None]:
+    """Shared validation for scoped and global message search."""
+    query = q.strip()
+    if not query or len(query) > MAX_SEARCH_QUERY_LEN:
+        raise HTTPException(
+            status_code=400,
+            detail=f"q must be 1-{MAX_SEARCH_QUERY_LEN} characters",
+        )
+    if limit < 1 or limit > MAX_SEARCH_LIMIT or offset < 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"limit must be 1-{MAX_SEARCH_LIMIT} and offset >= 0",
+        )
+    normalized_role = role.strip().lower() if role and role.strip() else None
+    if normalized_role is not None and normalized_role not in MESSAGE_SEARCH_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="role must be one of: user, assistant, tool",
+        )
+    from_date = _search_date(date_from, "date_from")
+    to_date = _search_date(date_to, "date_to")
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(status_code=400, detail="date_from must not be after date_to")
+    return (
+        query,
+        normalized_role,
+        from_date.isoformat() if from_date else None,
+        to_date.isoformat() if to_date else None,
+    )
+
+
 async def _require_session_message(session_id: str, message_id: str) -> None:
     """404 unless both the session and the message exist in it."""
     from codeassist.session import get_db
@@ -163,6 +201,31 @@ async def get_messages(session_id: str, include_reverted: bool = True):
     return await session.get_messages(include_reverted=include_reverted)
 
 
+@router.get("/messages/search")
+async def search_all_messages(
+    q: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    role: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+):
+    """Search across all sessions. Read-only; returns the same bare row list."""
+    query, normalized_role, from_date, to_date = _validate_message_search(
+        q, limit, offset, role, date_from, date_to
+    )
+    from codeassist.knowledge import KnowledgeBase
+    return await KnowledgeBase.fulltext_search_messages(
+        None,
+        query,
+        limit=limit,
+        offset=offset,
+        role=normalized_role,
+        date_from=from_date,
+        date_to=to_date,
+    )
+
+
 @router.get("/{session_id}/messages/search")
 async def search_messages(
     session_id: str,
@@ -174,28 +237,9 @@ async def search_messages(
     date_to: str | None = None,
 ):
     """Search messages in one session. Read-only, so no mid-turn guard."""
-    query = q.strip()
-    if not query or len(query) > MAX_SEARCH_QUERY_LEN:
-        raise HTTPException(
-            status_code=400,
-            detail=f"q must be 1-{MAX_SEARCH_QUERY_LEN} characters",
-        )
-    if limit < 1 or limit > MAX_SEARCH_LIMIT or offset < 0:
-        raise HTTPException(
-            status_code=400,
-            detail=f"limit must be 1-{MAX_SEARCH_LIMIT} and offset >= 0",
-        )
-    normalized_role = role.strip().lower() if role and role.strip() else None
-    if normalized_role is not None and normalized_role not in MESSAGE_SEARCH_ROLES:
-        raise HTTPException(
-            status_code=400,
-            detail="role must be one of: user, assistant, tool",
-        )
-    from_date = _search_date(date_from, "date_from")
-    to_date = _search_date(date_to, "date_to")
-    if from_date and to_date and from_date > to_date:
-        raise HTTPException(status_code=400, detail="date_from must not be after date_to")
-
+    query, normalized_role, from_date, to_date = _validate_message_search(
+        q, limit, offset, role, date_from, date_to
+    )
     from codeassist.knowledge import KnowledgeBase
     return await KnowledgeBase.fulltext_search_messages(
         session_id,
@@ -203,8 +247,8 @@ async def search_messages(
         limit=limit,
         offset=offset,
         role=normalized_role,
-        date_from=from_date.isoformat() if from_date else None,
-        date_to=to_date.isoformat() if to_date else None,
+        date_from=from_date,
+        date_to=to_date,
     )
 
 
@@ -232,9 +276,10 @@ async def get_message_diff(session_id: str, message_id: str):
             "size_bytes": snap.get("size_bytes"),
             "created_at": snap.get("created_at"),
         })
-    # Restore points are metadata-only summaries; preimage bytes never leave KB.
+    # Restore-point listings stay metadata-only; the patch is generated at
+    # tool time and returned as text, never as raw preimage/postimage bytes.
     restore_rows = await KnowledgeBase.list_restore_points(
-        session_id, message_id=message_id
+        session_id, message_id=message_id, include_patch=True
     )
     restore_points = [
         {
@@ -246,12 +291,22 @@ async def get_message_diff(session_id: str, message_id: str):
         }
         for rp in restore_rows
     ]
+    patches = [
+        {
+            "id": rp.get("id"),
+            "file_path": rp.get("file_path"),
+            "patch": rp.get("patch"),
+            "available": bool(rp.get("patch") is not None),
+        }
+        for rp in restore_rows
+    ]
     return {
         "message_id": message_id,
         "session_id": session_id,
         "reverted": bool(target.get("reverted")),
         "files": files,
         "restore_points": restore_points,
+        "patches": patches,
         "has_diff": len(files) > 0 or len(restore_points) > 0,
     }
 

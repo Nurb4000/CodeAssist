@@ -7,7 +7,7 @@ import pytest
 
 from codeassist.agent import _RESTORE_MESSAGE_ID, Agent
 from codeassist.cost_tracker import BudgetConfig
-from codeassist.knowledge import KnowledgeBase, hash_file_bytes
+from codeassist.knowledge import KnowledgeBase, build_restore_patch, hash_file_bytes
 from codeassist.routes.sessions import restore_message_files
 from codeassist.session import SCHEMA_VERSION, Session, get_db, init_db
 from codeassist.tools import ToolResult
@@ -52,21 +52,21 @@ async def _point_for_target(
 
 
 @pytest.mark.asyncio
-async def test_schema_v22_creates_restore_table_without_touching_snapshots():
-    assert SCHEMA_VERSION == 22
+async def test_schema_v23_creates_restore_table_without_touching_snapshots():
+    assert SCHEMA_VERSION == 23
     await init_db()
     async with get_db() as db:
         cursor = await db.execute(
             "SELECT value FROM schema_info WHERE key = 'version'"
         )
-        assert (await cursor.fetchone())[0] == "22"
+        assert (await cursor.fetchone())[0] == "23"
 
         cursor = await db.execute("PRAGMA table_info(file_restore_points)")
         columns = {row[1] for row in await cursor.fetchall()}
         assert {
             "id", "session_id", "message_id", "tool_call_id", "file_path",
             "action", "existed", "content", "content_hash", "size_bytes",
-            "after_hash", "after_size", "created_at",
+            "after_hash", "after_size", "patch", "created_at",
         } <= columns
 
         cursor = await db.execute(
@@ -134,6 +134,52 @@ async def test_agent_capture_and_complete_record_preimage_and_postimage(tmp_path
     assert rows[0]["after_size"] == 3
     full = await KnowledgeBase.get_restore_point(point_id)
     assert full["content"] == b"old"
+    # The transient postimage is consumed to produce a unified patch, never stored.
+    assert f"--- a/{target}" in full["patch"]
+    assert "+new" in full["patch"]
+
+
+def test_build_restore_patch_handles_text_binary_and_noop():
+    patch = build_restore_patch(b"one\ntwo\n", b"one\nthree\n", "notes.txt")
+    assert patch.startswith("--- a/notes.txt\n+++ b/notes.txt\n")
+    assert "@@" in patch
+    assert "-two\n+three\n" in patch
+    assert build_restore_patch(b"same", b"same", "f.txt") == ""
+    assert build_restore_patch(b"\x00", b"", "f.bin") is None
+    short = build_restore_patch(b"a", b"b" * 200, "f.txt", max_chars=32)
+    assert "patch truncated" in short
+
+
+@pytest.mark.asyncio
+async def test_complete_restore_point_patch_is_opt_in_for_api_listings(tmp_path):
+    await init_db()
+    session = await Session.create("patch-listing")
+    message_id = await session.add_message("assistant", "tool step")
+    point_id = await KnowledgeBase.create_restore_point(
+        session_id=session.id,
+        message_id=message_id,
+        file_path="notes.txt",
+        action="write",
+        existed=True,
+        content=b"one\ntwo\n",
+        content_hash=hash_file_bytes(b"one\ntwo\n"),
+        size_bytes=8,
+    )
+    assert await KnowledgeBase.complete_restore_point(
+        point_id, after_content=b"one\nthree\n"
+    )
+    full = await KnowledgeBase.get_restore_point(point_id)
+    assert full["after_hash"] == hash_file_bytes(b"one\nthree\n")
+    assert full["after_size"] == 10
+    assert "-two" in full["patch"] and "+three" in full["patch"]
+
+    listed = await KnowledgeBase.list_restore_points(
+        session.id, include_patch=True
+    )
+    assert listed[0]["patch"] == full["patch"]
+    assert "content" not in listed[0]
+    plain = await KnowledgeBase.list_restore_points(session.id)
+    assert "patch" not in plain[0]
 
 
 @pytest.mark.asyncio
