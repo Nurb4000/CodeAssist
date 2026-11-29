@@ -1243,7 +1243,13 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             if not ended:
                 try:
                     await websocket.send_json({"type": "cancelled"})
-                    await websocket.send_json({"type": "done"})
+                    # The task was cut off before the agent could emit its own
+                    # `done`. Hand the client whatever rows were finalized
+                    # before the cancel so live bubbles can still be labelled.
+                    ids = runner.turn_message_ids_snapshot() if hasattr(
+                        runner, "turn_message_ids_snapshot"
+                    ) else {}
+                    await websocket.send_json({"type": "done", **ids})
                 except Exception:  # noqa: BLE001, S110
                     pass
         except Exception as e:

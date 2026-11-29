@@ -515,14 +515,10 @@ Provide a JSON response with:
                 if tool_name in ("write", "edit"):
                     file_path = args.get("file_path", args.get("path", ""))
                     if file_path:
-                        # Log file snapshot
-                        await KnowledgeBase.log_file_snapshot(
-                            session_id=session_id,
-                            file_path=file_path,
-                            action=tool_name,
-                            content_preview=str(args.get("content", ""))[:500],
-                            message_id=msg.get("id"),
-                        )
+                        # Snapshots are written when the tool executes (see
+                        # Agent._log_tool_file_snapshot) so per-message Diff is
+                        # available before the socket disconnects. This hook now
+                        # only extracts knowledge from the recorded call.
                         
                         # Extract file type knowledge
                         suffix = Path(file_path).suffix.lower()
@@ -550,12 +546,6 @@ Provide a JSON response with:
                 elif tool_name == "read":
                     file_path = args.get("file_path", args.get("path", ""))
                     if file_path:
-                        await KnowledgeBase.log_file_snapshot(
-                            session_id=session_id,
-                            file_path=file_path,
-                            action="read",
-                            message_id=msg.get("id"),
-                        )
                         suffix = Path(file_path).suffix.lower()
                         if suffix:
                             await self._create_knowledge_if_new(

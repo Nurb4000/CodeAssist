@@ -217,9 +217,10 @@ The sidebar footer shows two live readouts:
 
 CodeAssist supports a non-destructive staged revert workflow for conversation history:
 
-- **Revert here** — each user/assistant message has a **Revert here** action. Staging a revert marks
-  that message and everything after it as reverted in the UI and excludes them from active agent
-  context, but does not immediately delete them from the database.
+- **Revert here** — each user/assistant message has a **Revert here** action, available as soon as the
+  turn completes (and after reopening the session). Staging a revert marks that message and everything
+  after it as reverted in the UI and excludes them from active agent context, but does not immediately
+  delete them from the database.
 - **Revert bar** — while a revert is staged, a bar above the plan shows the staged boundary and
   provides **Commit revert** and **Clear revert**. If committed reverts are available, it also shows
   **Redo**.
@@ -229,9 +230,10 @@ CodeAssist supports a non-destructive staged revert workflow for conversation hi
 - **Redo** — after a committed revert, **Redo** restores the most recently committed reverted
   messages. Starting a new user message on a staged/committed-reverted timeline commits the staged
   revert and clears redo, creating a new branch.
-- **Per-message diff** — the **Diff** action shows file snapshot previews recorded for that message
-  (captured from file-mutating/read tool activity). This is a snapshot/metadata diff view, not a
-  unified git patch; files without recorded snapshots show no per-message diff.
+- **Per-message diff** — the **Diff** action shows file snapshot previews recorded for that message.
+  Snapshots are captured when `write`/`edit`/`read` tools run, so they are available as soon as the
+  turn completes; this is a snapshot/metadata diff view, not a unified git patch. Files without
+  recorded snapshots show no per-message diff.
 - **Scope note** — staged revert currently affects session/message history and agent context. It does
   not restore filesystem state; use git/worktree workflows when you need file rollback.
 

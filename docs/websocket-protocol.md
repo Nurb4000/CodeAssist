@@ -114,8 +114,10 @@ omit `delivery` are still treated as `queue`, so older clients keep working.
 // Error occurred
 {"type": "error", "message": "..."}
 
-// Turn complete
-{"type": "done"}
+// Turn complete. The id groups let the client label the bubbles it already
+// rendered without reloading the transcript. All arrays may be empty.
+// `incomplete` (loop detection ends without `done`) carries the same fields.
+{"type": "done", "user_message_ids": ["..."], "tool_message_ids": ["..."], "prose_message_ids": ["..."]}
 
 // Turn was cancelled by the user
 {"type": "cancelled"}

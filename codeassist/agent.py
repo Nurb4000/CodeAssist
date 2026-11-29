@@ -878,6 +878,15 @@ class Agent:
         # would otherwise be replayed to the provider forever and rendered as an
         # empty bubble. Retries in particular would stack one blank row per try.
         self._active_placeholder_id: str | None = None
+        # Persisted ids created by the current turn, grouped by the role they
+        # play in the live transcript. Captured at the write sites and attached
+        # to the terminal `done` event so the client can label the bubbles it
+        # already rendered instead of wiping and reloading the whole flow.
+        # A single turn can persist several assistant rows (one per loop step),
+        # so the values are ordered lists rather than one id.
+        self._turn_message_ids: dict[str, list[str]] = {
+            "user": [], "tool": [], "prose": [],
+        }
         # Tool output store for managed file outputs
         self._tool_output_store = get_tool_output_store(
             self.config.workspace,
@@ -953,6 +962,40 @@ class Agent:
         except Exception:  # noqa: BLE001 — cleanup is best-effort
             log.debug("Failed to discard placeholder message %s", msg_id)
 
+    async def _log_tool_file_snapshot(self, tc: "ToolCall", message_id: str | None) -> None:
+        """Record a file snapshot while the tool runs, not at session end.
+
+        Per-message Diff is useless if the snapshot only appears on WebSocket
+        disconnect. The tool-call row is already finalized by this point, so
+        keying the snapshot to it makes the endpoint return immediately after
+        `done`. Knowledge extraction at session end no longer writes snapshots.
+        """
+        if not message_id:
+            return
+        name = getattr(tc, "name", "")
+        args = getattr(tc, "arguments", {}) or {}
+        file_path = args.get("file_path", args.get("path", ""))
+        if not file_path:
+            return
+        if name in ("write", "edit"):
+            action = name
+            preview = str(args.get("content", ""))[:500]
+        elif name == "read":
+            action = "read"
+            preview = None
+        else:
+            return
+        try:
+            await KnowledgeBase.log_file_snapshot(
+                session_id=self.session.id,
+                file_path=str(file_path),
+                action=action,
+                content_preview=preview,
+                message_id=message_id,
+            )
+        except Exception:  # noqa: BLE001 — snapshot logging is best-effort
+            log.debug("Failed to log file snapshot for %s", file_path)
+
     async def _persist_interrupted_step(
         self,
         stream_msg_id: str,
@@ -986,6 +1029,7 @@ class Agent:
             tool_calls=tc_dicts or None,
             reasoning_content=interrupted_reasoning or None,
         )
+        self._record_turn_message("tool" if tool_calls else "prose", stream_msg_id)
         self._messages_dirty = True
         await self._answer_unrun_tool_calls(tool_calls)
 
@@ -1444,6 +1488,44 @@ class Agent:
             for task in todo_tool.get_tasks(self.session.id)
         )
 
+    def _record_turn_message(self, kind: str, message_id: str | None) -> None:
+        """Remember a persisted row for the current turn's terminal event.
+
+        Only finalized rows are recorded: placeholders that are later deleted
+        (dropped restatements, looped tool calls, the finally cleanup) must not
+        be handed to the client as real messages.
+        """
+        if message_id:
+            self._turn_message_ids.setdefault(kind, []).append(message_id)
+
+    def turn_message_ids_snapshot(self) -> dict[str, list[str]]:
+        """Return the persisted ids using the WebSocket event field names.
+
+        The internal buckets are named after the transcript role (`user`,
+        `tool`, `prose`), but the client and the cancel-frame sender consume
+        `*_message_ids`. Emitting the bucket names directly would make every
+        live bubble stay unlabelled even though the ids were captured.
+        """
+        return {
+            "user_message_ids": list(self._turn_message_ids.get("user", [])),
+            "tool_message_ids": list(self._turn_message_ids.get("tool", [])),
+            "prose_message_ids": list(self._turn_message_ids.get("prose", [])),
+        }
+
+    def _with_turn_ids(self, event: AgentEvent) -> AgentEvent:
+        """Attach turn ids to terminal events so the live UI can label bubbles.
+
+        All the agent-side `done` sites emit a bare event, and loop-detection
+        exits with `incomplete` instead. Enriching in `run()`'s forwarding loop
+        keeps that centralised while still covering retry, cancellation and
+        error exits. Older clients ignore the extra fields.
+        """
+        # `incomplete` is terminal too (loop detection exits without a `done`).
+        if event.type not in ("done", "incomplete"):
+            return event
+        event.data = {**event.data, **self.turn_message_ids_snapshot()}
+        return event
+
     async def run(self, user_message: str, attachments: list[dict] | None = None) -> AsyncIterator[AgentEvent]:
         """Run one turn, bound to this agent's session.
 
@@ -1474,7 +1556,7 @@ class Agent:
             scope.enter_context(bind_attachments(attachments))
             if not todo_ready:
                 async for event in self._run(user_message, attachments):
-                    yield event
+                    yield self._with_turn_ids(event)
                 return
             # Hydrate before the turn starts: after a restart the only copy of the
             # plan is on disk, and without this the turn would start from an empty
@@ -1482,7 +1564,7 @@ class Agent:
             await todo_tool.load_session(self.session.id)
             scope.enter_context(todo_tool.active(self.session.id))
             async for event in self._run(user_message, attachments):
-                yield event
+                yield self._with_turn_ids(event)
 
     def _output_reserve(self) -> int:
         """Tokens to leave free for the next model response.
@@ -1520,8 +1602,12 @@ class Agent:
         self._pending_nudges = []
         self._nudge_version += 1
         self._active_placeholder_id = None
+        self._turn_message_ids = {"user": [], "tool": [], "prose": []}
 
-        await self.session.add_message("user", user_message, attachments=attachments)
+        user_msg_id = await self.session.add_message(
+            "user", user_message, attachments=attachments
+        )
+        self._record_turn_message("user", user_msg_id)
         # The snapshot does not contain the row just written. Without this the
         # next read is skipped whenever the previous turn left the flag clear,
         # and the model is sent a transcript with no record of the question.
@@ -1891,9 +1977,10 @@ class Agent:
                 self._defer_nudge_text = False
                 self._nudge_answer = None
                 for content, images, files, audio in steered:
-                    await self.session.add_message(
+                    steered_id = await self.session.add_message(
                         "user", content, attachments=(images + files + audio) or None
                     )
+                    self._record_turn_message("user", steered_id)
                     self._messages_dirty = True
                     yield AgentEvent("steered", {"content": content})
 
@@ -2483,6 +2570,7 @@ class Agent:
                     tool_calls=tc_dicts,
                     reasoning_content=accumulated_reasoning or None,
                 )
+                self._record_turn_message("tool", stream_msg_id)
                 self._messages_dirty = True
                 self._active_placeholder_id = None
 
@@ -2785,6 +2873,8 @@ class Agent:
                             )
                         except Exception:  # noqa: BLE001 — KB logging is best-effort; a failed write must not break the loop
                             log.debug("Failed to log tool execution")
+                        if not result.error:
+                            await self._log_tool_file_snapshot(tc, stream_msg_id)
                         if tc.name == "todo":
                             todo_tool = self.tools.get("todo")
                             if todo_tool and hasattr(todo_tool, "get_tasks"):
@@ -2838,6 +2928,7 @@ class Agent:
                     content=accumulated_text or None,
                     reasoning_content=accumulated_reasoning or None,
                 )
+                self._record_turn_message("prose", stream_msg_id)
                 self._messages_dirty = True
                 self._active_placeholder_id = None
 

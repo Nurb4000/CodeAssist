@@ -445,7 +445,7 @@ Server → Client events:
   {"type": "finish",          "reason": "stop", "usage": {...}}
   {"type": "plan_update",     "tasks": [...]}
   {"type": "cancelled"}
-  {"type": "done"}
+  {"type": "done", "user_message_ids": ["..."], "tool_message_ids": ["..."], "prose_message_ids": ["..."]}
 
 Client → Server events:
   {"type": "user_message",    "content": "What is this?", "images": ["data:image/png;base64,..."]}
@@ -454,6 +454,12 @@ Client → Server events:
   {"type": "switch_agent",    "agent": "plan"}
   {"type": "compact"}         # Save a non-destructive context checkpoint
 ```
+
+The id arrays on `done`/`incomplete` map the rows persisted during that turn to
+the bubbles the live renderer already showed: `user_message_ids` to user bubbles,
+`prose_message_ids` to main-flow assistant bubbles, and `tool_message_ids` to
+work steps. The client labels those elements in place instead of reloading the
+transcript, which would collapse work steps and discard transient UI state.
 
 `images` is an optional array of base64 `data:` URLs. When present, the user
 message content is converted to OpenAI multipart format

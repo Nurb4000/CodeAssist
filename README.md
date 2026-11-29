@@ -375,9 +375,10 @@ see [`docs/user-guide.md`](docs/user-guide.md).
 
 ### Per-message Diff and Revert here
 
-Every turn that has been saved to the session shows two action buttons on its message bubble: **Diff**
-and **Revert here**. They let you inspect what a turn changed and roll back a conversation without losing
-history.
+Every completed turn shows two action buttons on its message bubble: **Diff** and **Revert here**.
+They appear as soon as the turn finishes, on the bubble you watched stream in — no reload needed — and
+remain after reopening the session. They let you inspect what a turn changed and roll back a conversation
+without losing history.
 
 **Diff** — see exactly what a single turn changed.
 
