@@ -14,7 +14,7 @@ import openai
 from .capabilities import effective_context_window, is_external_backend
 from .config import Config
 from .context_checkpoint import compute_config_fingerprint, compute_history_fingerprint
-from .cost_tracker import CostTracker
+from .cost_tracker import get_session_cost_tracker
 from .knowledge import KnowledgeBase, hash_file_bytes, resolve_restore_path
 from .llm import (
     ContextWindowExceeded,
@@ -828,8 +828,10 @@ class Agent:
         self._trust_all = stored_trust.get("all", False)
         # Cost tracking. Wire the session's budget from Config so a [cost] table
         # in config.toml actually enforces (previously CostTracker() was always
-        # bare -> enabled=False, so budget enforcement was dead (§7)).
-        self.cost_tracker = CostTracker(self.config.cost)
+        # bare -> enabled=False, so budget enforcement was dead (§7)). The tracker
+        # is shared per session: a fresh Agent for a new turn must keep counting
+        # toward the same per-session budget instead of resetting to zero.
+        self.cost_tracker = get_session_cost_tracker(self.session.id, self.config.cost)
         # Incremental message cache — avoids DB fetch on every iteration
         self._messages: list[dict] | None = None
         self._messages_dirty: bool = True

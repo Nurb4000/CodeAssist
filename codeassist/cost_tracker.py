@@ -212,3 +212,32 @@ class CostTracker:
         self._total_prompt_tokens = 0
         self._total_completion_tokens = 0
         self._total_cost = 0.0
+
+
+# An Agent is rebuilt for every turn, but ``max_tokens_per_session`` is a
+# *session* budget. Trackers therefore live in a process-wide registry keyed by
+# session id; a new Agent adopts its session's tracker instead of starting from
+# zero. Dict access has no await points, so concurrent turns for different
+# sessions cannot race here. Counters are intentionally in-memory (like session
+# trust flags) and start fresh when the server process restarts.
+_SESSION_TRACKERS: dict[str, CostTracker] = {}
+
+
+def get_session_cost_tracker(session_id: str, config: BudgetConfig) -> CostTracker:
+    """Return the shared budget tracker for ``session_id``, applying ``config``.
+
+    Config is editable at runtime, so an existing tracker always picks up the
+    latest ``BudgetConfig`` object rather than keeping a stale reference.
+    """
+    tracker = _SESSION_TRACKERS.get(session_id)
+    if tracker is None:
+        tracker = CostTracker(config)
+        _SESSION_TRACKERS[session_id] = tracker
+    else:
+        tracker.config = config
+    return tracker
+
+
+def clear_session_cost_tracker(session_id: str) -> None:
+    """Drop a session's tracker (called when the session is deleted)."""
+    _SESSION_TRACKERS.pop(session_id, None)

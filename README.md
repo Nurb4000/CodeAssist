@@ -218,13 +218,14 @@ rollover* described below, which does rewrite history.
 ### Restart and recovery (current behavior)
 
 State lives under `CODEASSIST_DATA_DIR` (`data/` by default, a Docker named volume in the recommended
-setup) and in your mounted workspace. After a server restart:
+setup) and in your mounted workspace. Schema migrations run automatically at startup, so a database
+written by an older version is upgraded in place. After a server restart:
 
 - **Durable:** sessions, titles/pins, agent choices, workspace bindings, messages (including partial
   text saved if a turn was cancelled or the server crashed mid-stream), attachments, the message
   search index, context checkpoints, staged and committed revert state with redo stacks, and
   write/edit restore-point metadata with preimages and generated patches. Oversized tool outputs are
-  files under the workspace.
+  files under the workspace (`runtime/tool-output/`, named with the full session id).
 - **Metadata only:** PTY sessions are marked lost; saved output buffers stay on disk but are shown as
   a byte count, not replayed into the new terminal. **Recreate** starts a fresh process using the
   persisted command, cwd, and dimensions — not the original environment.
@@ -242,7 +243,9 @@ usage for a session and roll it over instead of stopping hard:
 
 - **Budget tracking**: when `enabled` with `max_tokens_per_session > 0`, tokens
   are counted across the whole session (the counter resets per session, not per
-  request).
+  request). The count is shared by every turn and reconnect for that session and
+  is held in memory for the server process's lifetime; a server restart starts a
+  fresh count.
 - **Rollover at the threshold**: at `warning_threshold_pct` (default **80%**) of
   the budget, the current turn summarizes what happened into a structured
   checkpoint, truncates the session to that checkpoint plus the most recent
@@ -274,7 +277,7 @@ CodeAssist includes several quality-of-life improvements:
 - **Message cache** — session history is fetched from the database once per iteration, then tracked in-memory with a dirty flag. Subsequent iterations reuse the cache unless new messages were added.
 - **Streaming persistence** — assistant messages are saved to the database at stream start (as a placeholder) and updated when the stream completes. If the server crashes mid-stream, the partial message is preserved.
 - **Embedding throttling** — concurrent embedding generation is capped at 2 tasks via `asyncio.Semaphore`, preventing overload of the embedding API.
-- **Session hook lock** — `on_session_end` processing is serialized per-singleton with `asyncio.Lock`, preventing races between concurrent WebSocket disconnects.
+- **Session hook dedup** — concurrent `on_session_end` work is deduplicated per session, preventing races between WebSocket disconnects without a process-wide lock.
 - **Configurable web search engine** — choose the backend via `config.toml`:
   ```toml
   [tools]
@@ -778,7 +781,7 @@ CodeAssist/
 │   ├── skills/                # Custom skill markdown files
 │   └── custom_tools/          # Custom tool Python files
 ├── codeassist/static/        # Web UI
-├── tests/                   # Test suite (<!-- COUNT:tests -->1556<!-- /COUNT:tests --> tests via test_runner default target)
+├── tests/                   # Test suite (<!-- COUNT:tests -->1566<!-- /COUNT:tests --> tests via test_runner default target)
 ├── Dockerfile               # Container image definition
 ├── docker-compose.yml       # One-command Docker startup
 ├── config.toml              # Your config (gitignored)

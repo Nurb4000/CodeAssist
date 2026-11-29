@@ -6,6 +6,7 @@ file and returns a truncated preview with a path hint for the agent.
 
 import asyncio
 import logging
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,10 +32,16 @@ class ToolOutputStore:
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def _get_filename(self, tool_name: str, session_id: str) -> str:
-        """Generate a unique filename for a tool output."""
+        """Generate a unique filename for a tool output.
+
+        The full session id is embedded so two sessions sharing an eight-character
+        prefix cannot mix up each other's files. Sanitizing also keeps an untrusted
+        session id from introducing path separators.
+        """
         ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
         safe_tool = tool_name.replace("/", "_").replace("\\", "_")
-        return f"{safe_tool}_{session_id[:8]}_{ts}.txt"
+        safe_session = re.sub(r"[^A-Za-z0-9_-]", "_", session_id)[:64]
+        return f"{safe_tool}_{safe_session}_{ts}.txt"
 
     async def save_if_needed(
         self,
@@ -132,25 +139,26 @@ class ToolOutputStore:
             if not filepath.is_file():
                 continue
 
-            # Extract session_id from filename: {tool}_{session8}_{timestamp}.txt
-            name = filepath.stem
-            parts = name.split("_")
+            # Names are {tool}_{session}_{YYYYMMDD}_{HHMMSS}_{microseconds}.txt.
+            # Splitting from the right keeps tool names containing underscores intact.
+            parts = filepath.stem.rsplit("_", 4)
             file_session = None
-            if len(parts) >= 2:
-                # Session ID is the part that's 8 chars and looks like a UUID prefix
-                for p in parts[1:-1]:  # Skip tool name and timestamp
-                    if len(p) == 8:
-                        file_session = p
-                        break
+            if len(parts) == 5 and all(p.isdigit() for p in parts[-3:]):
+                file_session = parts[-4]
 
-            if session_id and not (file_session and session_id.startswith(file_session)):
-                continue
+            if session_id and file_session != session_id:
+                # Files written before the full-id change carry only an 8-char
+                # prefix. Keep them discoverable until retention removes them.
+                if not (file_session and len(file_session) == 8 and session_id.startswith(file_session)):
+                    continue
 
             stat = filepath.stat()
             results.append({
                 "path": str(filepath),
                 "size": stat.st_size,
                 "modified": datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat(),
+                "session_id": file_session,
+                # Legacy key kept for callers that only need a display prefix.
                 "session_prefix": file_session,
             })
 
