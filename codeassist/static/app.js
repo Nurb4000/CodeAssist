@@ -159,6 +159,14 @@ let ranTools = false;      // did the previous turn use tools? (new-step boundar
 let workStepCount = 0;     // completed/committed work steps (for the Work header)
 let runWasRefused = false; // last turn was stopped by a provider safety filter
 let runWasCancelled = false; // last turn was stopped by the user (server sends cancelled then done)
+// Live-turn id handoff. `done` now carries the persisted ids for the turn that
+// just finished, so the bubbles already in the DOM can be labelled in place.
+// A queued follow-up gets its own record: its bubble is appended immediately
+// but its streamed reply belongs to the *next* turn, so it must not absorb the
+// current turn's ids.
+let activeTurn = null;
+let pendingTurns = [];
+let nextTurnToken = 1;
 let workBlockEl = null, workActiveEl = null, workHistoryEl = null;
 // Dedicated container for *past* reasoning. The active step keeps its reasoning
 // visible inline; once a step completes its thinking-block is moved here (collapsed
@@ -819,6 +827,10 @@ async function loadMessages() {
         return;
     }
     messagesEl.innerHTML = '';
+    // The optimistic turn records point into the wiped flow; do not let a late
+    // `done` label nodes from a previous transcript.
+    activeTurn = null;
+    pendingTurns = [];
     resetMessageSearch(); // hits pointed into the transcript we just wiped
     // #messages was just wiped, so the Work block, the past-thinking container
     // and the flow anchors went with it. Their handles are cached, so reset them
@@ -1042,6 +1054,8 @@ function resetFlowSections() {
 }
 
 function showWelcome() {
+    activeTurn = null;
+    pendingTurns = [];
     messagesEl.innerHTML = `
         <div class="welcome">
             <h2>CodeAssist</h2>
@@ -1068,11 +1082,90 @@ function beginTurnSections() {
     // is the correct boundary for starting a fresh session's reasoning.
 }
 
-function appendUserMessage(text, images = [], messageId = null, reverted = false) {
+function newTurnRecord() {
+    return { token: nextTurnToken++ };
+}
+
+function markTurnElement(el, record) {
+    if (el && record) el.dataset.turnToken = String(record.token);
+}
+
+// One implementation for both the reload and live paths. Idempotent: a turn can
+// emit more than one terminal frame (error then done), and the second one must
+// not stack duplicate buttons on the same bubble.
+function addMessageActions(el, messageId) {
+    if (!el || el.querySelector(':scope > .message-actions')) return;
+    const actions = document.createElement('div');
+    actions.className = 'message-actions';
+    const revertBtn = document.createElement('button');
+    revertBtn.type = 'button';
+    revertBtn.className = 'message-action-btn';
+    revertBtn.textContent = 'Revert here';
+    revertBtn.title = 'Stage revert at this message (non-destructive until committed)';
+    revertBtn.addEventListener('click', () => stageRevertAt(messageId));
+    actions.appendChild(revertBtn);
+    const diffBtn = document.createElement('button');
+    diffBtn.type = 'button';
+    diffBtn.className = 'message-action-btn';
+    diffBtn.textContent = 'Diff';
+    diffBtn.title = 'Show file changes recorded for this message';
+    diffBtn.addEventListener('click', () => showMessageDiff(messageId));
+    actions.appendChild(diffBtn);
+    el.appendChild(actions);
+}
+
+function attachMessageId(el, messageId, { actions = true } = {}) {
+    if (!el || messageId == null) return false;
+    if (el.dataset.messageId != null) return false;
+    el.dataset.messageId = String(messageId);
+    if (actions) addMessageActions(el, String(messageId));
+    return true;
+}
+
+// `done` carries the ids persisted during the turn. Label the elements the live
+// renderer already created rather than wiping #messages: a reload would destroy
+// the Complete badge, Continue button, search results and expanded work state.
+function applyTurnIds(record, data) {
+    if (!record || !messagesEl) return;
+    const token = String(record.token);
+    const pickIds = (plural, singular) => {
+        const raw = Array.isArray(data[plural]) ? data[plural]
+            : (data[singular] != null ? [data[singular]] : []);
+        return raw.filter((id) => id != null && id !== '');
+    };
+    const roots = Array.from(messagesEl.children);
+    const matching = (roleClass) => roots.filter(
+        (el) => el.dataset.turnToken === token && el.querySelector(`.message-role.${roleClass}`)
+    );
+    const userIds = pickIds('user_message_ids', 'user_message_id');
+    const proseIds = pickIds('prose_message_ids', 'assistant_message_id');
+    const toolIds = pickIds('tool_message_ids', null);
+
+    const userEls = matching('user');
+    userIds.forEach((id, i) => { if (i < userEls.length) attachMessageId(userEls[i], id); });
+
+    // A leading prose block that later turned into a tool step is moved inside
+    // the step, so only direct main-flow bubbles correspond to prose rows.
+    const assistantEls = matching('assistant');
+    proseIds.forEach((id, i) => { if (i < assistantEls.length) attachMessageId(assistantEls[i], id); });
+
+    const steps = Array.from(messagesEl.querySelectorAll(`.work-step[data-turn-token="${token}"]`));
+    toolIds.forEach((id, i) => { if (i < steps.length) attachMessageId(steps[i], id, { actions: false }); });
+}
+
+// Advance the optimistic turn queue after a terminal frame. A queued follow-up
+// already has its user bubble on screen; it becomes the active turn only once
+// the server finishes the one before it.
+function completeTurn() {
+    activeTurn = pendingTurns.shift() || null;
+}
+
+function appendUserMessage(text, images = [], messageId = null, reverted = false, turnRecord = null) {
     removeWelcome();
     beginTurnSections();
     const div = document.createElement('div');
     div.className = 'message' + (reverted ? ' reverted' : '');
+    markTurnElement(div, turnRecord);
     if (messageId != null) div.dataset.messageId = String(messageId);
     if (reverted) div.dataset.reverted = 'true';
     div.innerHTML = `<div class="message-role user">You</div><div class="message-content user-content"></div>`;
@@ -1099,28 +1192,11 @@ function appendUserMessage(text, images = [], messageId = null, reverted = false
         if (flex.childElementCount > 0) content.appendChild(flex);
     }
     content.appendChild(document.createTextNode(text));
-    if (messageId != null) {
-        const actions = document.createElement('div');
-        actions.className = 'message-actions';
-        const revertBtn = document.createElement('button');
-        revertBtn.type = 'button';
-        revertBtn.className = 'message-action-btn';
-        revertBtn.textContent = 'Revert here';
-        revertBtn.title = 'Stage revert at this message (non-destructive until committed)';
-        revertBtn.addEventListener('click', () => stageRevertAt(messageId));
-        actions.appendChild(revertBtn);
-        const diffBtn = document.createElement('button');
-        diffBtn.type = 'button';
-        diffBtn.className = 'message-action-btn';
-        diffBtn.textContent = 'Diff';
-        diffBtn.title = 'Show file changes recorded for this message';
-        diffBtn.addEventListener('click', () => showMessageDiff(messageId));
-        actions.appendChild(diffBtn);
-        div.appendChild(actions);
-    }
+    attachMessageId(div, messageId);
     lastMainMsgEl = div;
     lastUserEl = div;
     messagesEl.appendChild(div);
+    return div;
 }
 
 // Main-flow target for errors/summaries: reuse the latest assistant message or
@@ -1133,38 +1209,21 @@ function ensureMainMessage() {
     if (role && role.classList.contains('assistant')) {
         return lastMainMsgEl;
     }
-    return appendAssistantMessage('', null, false);
+    return appendAssistantMessage('', null, false, activeTurn);
 }
 
-function appendAssistantMessage(text, messageId = null, reverted = false) {
+function appendAssistantMessage(text, messageId = null, reverted = false, turnRecord = null) {
     removeWelcome();
     const div = document.createElement('div');
     div.className = 'message' + (reverted ? ' reverted' : '');
+    markTurnElement(div, turnRecord);
     if (messageId != null) div.dataset.messageId = String(messageId);
     if (reverted) div.dataset.reverted = 'true';
     div.innerHTML =
         `<div class="message-role assistant">CodeAssist</div>` +
         `<div class="thinking-block" ${thinkingHiddenAttr()}><details><summary>${thinkingSummaryText()}</summary><div class="thinking-content"></div></details></div>` +
         `<div class="message-content"></div>`;
-    if (messageId != null) {
-        const actions = document.createElement('div');
-        actions.className = 'message-actions';
-        const revertBtn = document.createElement('button');
-        revertBtn.type = 'button';
-        revertBtn.className = 'message-action-btn';
-        revertBtn.textContent = 'Revert here';
-        revertBtn.title = 'Stage revert at this message (non-destructive until committed)';
-        revertBtn.addEventListener('click', () => stageRevertAt(messageId));
-        actions.appendChild(revertBtn);
-        const diffBtn = document.createElement('button');
-        diffBtn.type = 'button';
-        diffBtn.className = 'message-action-btn';
-        diffBtn.textContent = 'Diff';
-        diffBtn.title = 'Show file changes recorded for this message';
-        diffBtn.addEventListener('click', () => showMessageDiff(messageId));
-        actions.appendChild(diffBtn);
-        div.appendChild(actions);
-    }
+    attachMessageId(div, messageId);
     messagesEl.appendChild(div);
     lastMainMsgEl = div;
     div.querySelector('.message-content').innerHTML = renderMarkdown(text);
@@ -1414,6 +1473,7 @@ function startPendingUnit() {
     if (pendingUnit) return pendingUnit;
     pendingUnit = document.createElement('div');
     pendingUnit.className = 'message';
+    markTurnElement(pendingUnit, activeTurn);
     pendingUnit.innerHTML =
         `<div class="message-role assistant">CodeAssist</div>` +
         `<div class="thinking-block ${thinkingHiddenAttr()}"><details><summary>${thinkingSummaryText()}</summary><div class="thinking-content"></div></details></div>` +
@@ -1431,6 +1491,7 @@ function startPendingUnit() {
 function commitPendingUnit() {
     ensureWorkBlock();
     const step = createWorkStep(++workStepCount);
+    markTurnElement(step, activeTurn);
     const content = step.querySelector('.work-step-content');
     if (pendingUnit) {
         const think = pendingUnit.querySelector('.thinking-block');
@@ -2943,13 +3004,24 @@ function connectWS() {
         } else if (data.type === 'incomplete') {
             hideProgress();
             endRun();
+            // The warning may create the main bubble in a reasoning-only turn,
+            // so add it before labelling the turn's elements.
             ensureMainMessage().querySelector('.message-content').innerHTML += `<p style="color:var(--yellow);margin-top:8px;">⚠ ${escapeHtml(data.message)}</p>`;
+            applyTurnIds(activeTurn, data);
+            refreshRevertState();
+            completeTurn();
             scrollToBottom();
             showContinueButton();
             setBusy(false);
         } else if (data.type === 'done') {
             hideProgress();
+            // A prose-only reply still lives in the uncommitted pending unit;
+            // endRun() flushes it into #messages, so label only afterwards.
+            // Empty shells removed by endRun() simply have no bubble to label.
             endRun();
+            applyTurnIds(activeTurn, data);
+            refreshRevertState();
+            completeTurn();
             if (hasFollowUpContent()) showContinueButton();
             // A refused or cancelled turn produced nothing verifiable, so the
             // "Complete" badge would be a lie. The refusal/cancel blocks above
@@ -3117,7 +3189,22 @@ function sendMessage(delivery = deliveryMode) {
     const images = pendingImages.slice();
     const files = pendingFiles.slice().map(f => ({ name: f.name, content: f.content, type: f.type }));
     const audio = pendingAudio.slice();
-    appendUserMessage(text, [...files.map(f => ({ attachment_type: 'text', file_name: f.name })), ...images]);
+    // A normal follow-up is queued by the server until this turn ends; keep its
+    // bubble in a separate record so it does not absorb the current turn's ids.
+    // A steer is persisted mid-turn and therefore belongs to the active record.
+    let turnRecord;
+    if (runActive && chosenDelivery !== 'steer') {
+        turnRecord = newTurnRecord();
+        pendingTurns.push(turnRecord);
+    } else {
+        if (!activeTurn) activeTurn = newTurnRecord();
+        turnRecord = activeTurn;
+    }
+    appendUserMessage(
+        text,
+        [...files.map(f => ({ attachment_type: 'text', file_name: f.name })), ...images],
+        null, false, turnRecord,
+    );
     clearPendingImages();
     hideContinueButton();
     // A new turn: show finished steps as they close, and let endRun() decide

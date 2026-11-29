@@ -321,6 +321,14 @@ async def test_probe_backend_detects_falcon_multimodal_capabilities(monkeypatch)
 
 def test_api_config_exposes_detected_fields(live_client, monkeypatch):
     """The /api/config route surfaces the detected model + context window."""
+    from codeassist import server
+
+    # Detection only applies to local/self-hosted backends. Make that explicit
+    # instead of depending on whichever config.toml the test runner's cwd finds.
+    monkeypatch.setattr(
+        server.get_config().llm, "base_url", "http://127.0.0.1:8080/v1"
+    )
+
     async def _fake_get_backend_info(cfg):
         return {"model": "local-model", "vision": False, "context_window": 1048576, "source": "backend"}
 
