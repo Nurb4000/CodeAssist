@@ -188,6 +188,12 @@ CodeAssist automatically manages context window limits during long sessions:
 - **Code Mode (`execute`)**: Confined Node.js `vm` runtime for composing multiple tool calls in one JavaScript program. Tools are exposed as `tools.<name>({ ... })`, with `search()`/`tools.search()` for catalog discovery. No fetch/imports/filesystem/process/timers. Normal tool registry validation and permission checks apply, confirmation-required tools are denied inside execute, and nested tool progress is streamed to the UI. The Docker image includes Node.js for this runtime.
 - **Worktree-aware sessions**: Sessions can be bound to a workspace/worktree path inside the configured workspace. The sidebar can create sessions against a selected worktree, session APIs expose/update `workspace`, and an idle WebSocket session can switch workspace with `set_workspace`.
 - **UI theming/keybinds**: Light/dark theme toggle and configurable keyboard shortcuts persisted in browser local storage. The keybinds dialog includes conflict detection, normalization, aria labels/descriptions, focus trapping, and keyboard-accessible save/reset/cancel behavior.
+- **Queue or steer follow-ups**: The input bar stays usable during a turn. **Queue** delivers the message after the current turn finishes; **Steer** injects it at the next safe loop boundary to redirect the current task.
+- **Deferred controls**: Session/agent switches, compaction, undo/redo, and staged-revert actions clicked mid-turn are queued behind a visible, cancellable pending-actions badge until an explicit server idle boundary. **Stop** stays immediate.
+- **Paginated message search**: `Ctrl/Cmd+Shift+F` opens in-session search with role/date filters and **Load more** paging (50 per page).
+- **File restore points**: `write`/`edit` tool calls record preimages so a message's Diff dialog can offer an explicit, all-or-nothing **Restore files from this turn** action with conflict checks and workspace confinement. Conversation revert remains separate.
+- **Experimental read-only worker daemon**: An optional workstation daemon can bind to a session and execute only `read`, `glob`, and `grep` against its local workspace. It uses a separate bearer token, retains the normal permission/confirmation flow, and never runs write/shell tools remotely.
+- **Unattended automations**: Cron, interval, and event-triggered prompt/shell jobs managed in Admin, with run-now testing and append-only run history. Disabled by default; shell actions are separately gated by `[automations].allow_shell`.
 
 Configuration in `config.toml`:
 ```toml
@@ -530,7 +536,11 @@ async def execute(input: str) -> ToolResult:
 
 See `docs/knowledge-base-quickref.md` for full API reference.
 
-### Built-in tools
+### Built-in tools (selected)
+
+The registered tool set depends on configuration (Code Mode, skills, LSP, MCP, plugins). Enumerate
+the live set with `GET /api/tools/list`, or inspect `create_registry()` in
+`codeassist/tools/__init__.py`.
 
 | Tool | Description |
 |------|-------------|
@@ -564,6 +574,13 @@ See `docs/knowledge-base-quickref.md` for full API reference.
 | `screenshot` | Capture a PNG of a web page (or the CodeAssist UI) via headless Chromium |
 | `browser` | Drive a persistent headless browser: open, snapshot accessible elements/refs, click, fill, type, select, check, wait, screenshot, evaluate, and read console/network errors. Loopback dev servers are allowed by default; state persists per session |
 | `lsp` | Query language servers for diagnostics, completions, and formatting |
+| `worktree` | List, create, remove, and prune git worktrees for isolated parallel work |
+| `pty` | Persistent pseudo-terminal sessions for interactive or long-running terminal commands; output streams to the UI, and recovered sessions can be recreated from their saved command/cwd after a restart |
+| `tool_manager` | List available tools or reload custom tools from disk |
+| `execute` | Code Mode: run JavaScript in a confined runtime to compose multiple tool calls |
+| `parse_json` | Validate attached JSON, extract values by jq-style path, or summarize its structure |
+| `session` | Fork, export, import, share, or summarize sessions |
+| `skill` | List skills or fetch a named skill's instructions |
 | `musicgen` | Generate audio via the external musicgen (ACE-Step) server; POSTs a prompt + structured payload to `/api/generate` and saves the prompt, JSON payload, and generated WAV(s) under `<workspace>/music_generations/` (supports batch with a new seed per item) |
 
 > The `musicgen` tool talks to an external synthesis server. Configure its address in `[musicgen]` (`host`/`port`/`timeout_seconds`) in `config.toml`; runtime `host`/`port` arguments override it. Default points at `localhost:3000`.
@@ -574,7 +591,10 @@ See `docs/knowledge-base-quickref.md` for full API reference.
 
 ### Agent Types
 
-CodeAssist supports multiple agent types with different tool permissions:
+CodeAssist supports multiple agent types with different tool permissions. Built-in agents include
+**CodeAssist** (default), **Research**, **Review**, **Deep Review**, **Build**, **General**, and
+**Explore**; additional agents can be created in Admin. The exact keys and permissions live in
+`codeassist/agents.py`.
 
 | Agent | Purpose | Tools Allowed |
 |-------|---------|---------------|
@@ -601,7 +621,8 @@ Skills are reusable, guided workflows that extend CodeAssist's capabilities. The
 
 **Using skills:** Type the slash command (e.g., `/review`, `/music`) in chat to invoke a skill. You can also mention the skill by name naturally (e.g., "review this code" or "help me debug this").
 
-**Built-in coding skills:**
+**Built-in coding skills (selected):** The shipped set lives in `codeassist/skills/`; workspace
+skills in `runtime/skills/` can shadow or extend it.
 
 | Skill | Slash | Purpose |
 |-------|-------|---------|
@@ -619,6 +640,8 @@ Skills are reusable, guided workflows that extend CodeAssist's capabilities. The
 | `generate` | `/generate` | Generate boilerplate code |
 | `migrate` | `/migrate` | Database migration and data transformation |
 | `lint` | `/lint` | Fix linting and formatting issues |
+| `git-commit-identity` | `/commit-identity` | Configure or repair git author identity before committing |
+| `remote-test` | `/remote-test` | Interpret and troubleshoot remote test VM results |
 
 **Non-coding skill examples:**
 
@@ -731,7 +754,7 @@ CodeAssist/
 │   ├── skills/                # Custom skill markdown files
 │   └── custom_tools/          # Custom tool Python files
 ├── codeassist/static/        # Web UI
-├── tests/                   # Test suite (635 tests)
+├── tests/                   # Test suite (run test_runner for current totals)
 ├── Dockerfile               # Container image definition
 ├── docker-compose.yml       # One-command Docker startup
 ├── config.toml              # Your config (gitignored)

@@ -50,7 +50,7 @@ def __getattr__(name: str) -> Path:  # PEP 562: module-level lazy attribute
         return _resolve_db_path()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 
 class _DBPool:
@@ -269,6 +269,10 @@ async def init_db():
         if current_version < 21:
             await _add_v21_tables(db)
             current_version = 21
+
+        if current_version < 22:
+            await _add_v22_tables(db)
+            current_version = 22
 
         await db.execute(
             "INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)",
@@ -973,6 +977,48 @@ async def _add_v21_tables(db):
     cols = {r["name"] for r in await cursor.fetchall()}
     if "workspace" not in cols:
         await db.execute("ALTER TABLE sessions ADD COLUMN workspace TEXT")
+    await db.commit()
+
+
+async def _add_v22_tables(db):
+    """Tool-time file restore points (preimages) for per-message restore.
+
+    A point is created immediately before a permitted ``write``/``edit`` call,
+    completed with the postimage hash/size after the call succeeds, and discarded
+    when it errors. Raw preimage bytes live only in this table; API responses
+    expose metadata only. ``file_snapshots`` is intentionally left untouched.
+    """
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS file_restore_points (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            message_id TEXT,
+            tool_call_id TEXT,
+            file_path TEXT NOT NULL,
+            action TEXT NOT NULL,
+            existed INTEGER NOT NULL DEFAULT 0,
+            content BLOB,
+            content_hash TEXT,
+            size_bytes INTEGER,
+            after_hash TEXT,
+            after_size INTEGER,
+            created_at TEXT NOT NULL
+        )
+    """)
+    indexes = [
+        "CREATE INDEX IF NOT EXISTS idx_file_restore_points_session_message "
+        "ON file_restore_points(session_id, message_id)",
+        "CREATE INDEX IF NOT EXISTS idx_file_restore_points_message "
+        "ON file_restore_points(message_id)",
+        "CREATE INDEX IF NOT EXISTS idx_file_restore_points_tool_call "
+        "ON file_restore_points(tool_call_id)",
+        "CREATE INDEX IF NOT EXISTS idx_file_restore_points_path "
+        "ON file_restore_points(file_path)",
+        "CREATE INDEX IF NOT EXISTS idx_file_restore_points_created "
+        "ON file_restore_points(session_id, created_at)",
+    ]
+    for idx in indexes:
+        await db.execute(idx)
     await db.commit()
 
 

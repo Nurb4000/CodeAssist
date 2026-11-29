@@ -90,8 +90,10 @@ work.
 
 - **New session** — click the `+` button in the sidebar header. The current session is preserved;
   a fresh chat opens.
-- **Switch session** — click a session's name (or anywhere on its row) to switch to it. You cannot
-  switch while a turn is streaming; finish or stop the current turn first.
+- **Switch session** — click a session's name (or anywhere on its row) to switch to it. If a turn is
+  streaming, the switch is queued: a badge appears above the composer with a **Cancel** affordance,
+  and the switch runs after the turn (and any queued follow-up turns) finish. Clicking another
+  session before then replaces the queued target.
 - **Auto-title** — a new session is named "Untitled" until your first message; CodeAssist then
   replaces it with a short title derived from what you said.
 - **Rename** — hover the session row to reveal four icons on its right: **pin**, **rename** (pencil),
@@ -112,8 +114,8 @@ agent and its short label. Click it to open a dropdown listing every available a
 - Each entry shows the agent's short label and, when present, its description.
 - The active agent is highlighted. Click another to switch.
 - Switching sends a `switch_agent` request over the WebSocket; the new agent takes effect on the
-  **next** turn. If a turn is already streaming, the switch is blocked with a message — wait for it
-  to finish.
+  **next** turn. If a turn is already streaming, the switch is queued until the turn boundary and
+  shown in the pending-actions badge, where it can be cancelled.
 - The **Compaction** agent (used internally for context summarization) is hidden from the list.
 - Your choice is **per session** and persists across reloads and reconnects.
 
@@ -144,6 +146,32 @@ chips/thumbnails above the input bar; click the `×` on any of them to remove it
 
 **Limits:** up to **4 images** (max **8 MB** each) and up to **5 text files** (max **256 KB** each)
 per message. Exceeding a limit shows an error and the offending file is not added.
+
+### Follow-ups while a turn is running: Queue and Steer
+
+The input bar stays usable while the agent is working. Two small buttons next to the mode selector
+choose what happens when you send a follow-up:
+
+- **Queue** (default) — the new bubble appears immediately, but the message is delivered only after
+  the current turn finishes. This is the safe choice for an unrelated next task; it never changes
+  what the agent is currently doing.
+- **Steer** — the message is persisted mid-turn and injected at the next safe loop boundary. Use it
+  to redirect or refine the *current* task (“stop exploring and just patch the failing test”).
+
+The server acknowledges these with a small progress note (`Follow-up queued for the next turn...`
+or `Follow-up accepted, steering at the next step...`). Older servers treat a steer as a normal
+queued follow-up, so the control is always available. If you request a session switch while a queued
+message is waiting, the switch is deferred until the follow-up turns drain so the message is not
+delivered to the wrong session.
+
+### Deferred controls during a turn
+
+Session create/switch/delete, agent switches, context compaction, undo/redo, and staged-revert
+actions are also usable mid-turn. They are held in a small **pending actions** badge above the
+composer rather than failing immediately. Each row has **Cancel**, and the badge has **Cancel all**;
+the queued action is released only when the server sends an explicit idle boundary after the turn
+(and any queued follow-up turns) has fully finished. **Stop** remains immediate and is never queued.
+If the WebSocket drops, pending actions are cancelled rather than replayed on reconnect.
 
 ## What happens during a turn
 
@@ -193,7 +221,8 @@ transcript is now *persisted* as a checkpoint for the session:
   model/agent or compaction settings changed after a checkpoint was saved, it is discarded and
   rebuilt on the next turn instead of showing a stale summary.
 - **Compact on demand** — the **Compact context** button in the sidebar footer saves a checkpoint at
-  any time. It is disabled while a turn is streaming. A status line confirms how many messages were
+  any time. If a turn is streaming, the request is queued until the turn boundary (with a cancel
+  affordance) instead of being silently dropped. A status line confirms how many messages were
   covered; the chat itself is not modified.
 - **Budget rollover is different** — when a session hits its cumulative token budget, CodeAssist
   *does* rewrite history into a `[Conversation checkpoint]` row so work can continue with fresh
@@ -234,8 +263,14 @@ CodeAssist supports a non-destructive staged revert workflow for conversation hi
   Snapshots are captured when `write`/`edit`/`read` tools run, so they are available as soon as the
   turn completes; this is a snapshot/metadata diff view, not a unified git patch. Files without
   recorded snapshots show no per-message diff.
-- **Scope note** — staged revert currently affects session/message history and agent context. It does
-  not restore filesystem state; use git/worktree workflows when you need file rollback.
+- **Restore files from this turn** — when a message has recorded write/edit restore points, the Diff
+  dialog offers a restore action. It first shows a dry-run plan with the files to rewrite/delete, a
+  git-status hint for each, and any conflicts. Restoring is all-or-nothing: if a file changed since
+  the tool wrote it, nothing is changed and you get a conflict error. The action is refused while a
+  turn is running for the session, and paths are confined to the session workspace.
+- **Scope note** — staged revert still affects session/message history and agent context. Filesystem
+  rollback is the separate, explicit restore action above; simply staging or committing a revert
+  does not touch your files.
 
 Slash commands: `/undo` (legacy last-turn undo), `/redo`, `/revert-clear`, `/revert-commit`.
 
@@ -259,8 +294,8 @@ control center for configuration and registries.
 ### Layout and navigation
 
 - A left nav lists the sections: **Skills, MCP servers, LSP servers, Plugins, Custom tools, Agents,
-  Settings**. Clicking a section expands it if collapsed, smooth-scrolls to it, and flashes the
-  heading so you see where you landed.
+  Automations, Settings**. Clicking a section expands it if collapsed, smooth-scrolls to it, and
+  flashes the heading so you see where you landed.
 - Every section is **collapsible** with a chevron toggle and shows a live **item count**
   (e.g. `Skills (16)`). Collapse state is remembered per section.
 - **← Back to chat** in the header returns to the chat workspace; the **Refresh** button (⟳) re-reads
@@ -355,6 +390,29 @@ For MCP event automations, stdio MCP notifications are fanned out as automation 
 their server-scoped forms like `mcp:<server>:tools_changed`. Event automations can subscribe to
 these names through the existing automation event trigger.
 
+### Automations
+
+The **Automations** section in Admin manages unattended jobs. Jobs are disabled until you set
+`[automations] enabled = true` in `config.toml` (or the equivalent UI/env override); the engine
+then schedules them while the server is running.
+
+Each job has:
+
+- **Kind** — `cron` (5 fields: minute hour day month weekday), `interval` (seconds), or `event`
+  (a name to subscribe to).
+- **Action** — `prompt` (send a prompt to an agent, optionally bound to a session) or `shell`
+  (run a command with server privileges).
+- **Payload** — the prompt text or shell command. Shell actions are rejected unless
+  `[automations].allow_shell` is true, so leave it off on shared deployments.
+
+The table shows the next run time and last status. Use **Run now** to test a job immediately, and
+**Runs** to expand its append-only history with output and error text (rendered as escaped text,
+never as HTML). **Add automation** creates a job; jobs can also be edited or deleted from the row.
+
+Unattended prompt results appear in the chat as `Automation · <name>` status entries. MCP stdio
+notifications described above are one source of event triggers; other components can publish
+events through the automation event API.
+
 ## Knowledge Base GUI
 
 Open it via the 📚 icon (or the "Knowledge Base" footer link). The Knowledge Base is CodeAssist's
@@ -429,10 +487,44 @@ These are agent-facing tools available during coding turns (not separate GUI pan
 D4 follow-up behavior:
 
 - **PTY output streaming**: active PTY output is broadcast as `pty_output` websocket events and rendered in the chat UI as live PTY panels.
-- **PTY restart persistence**: PTY session metadata and output buffers are persisted to `data/pty_sessions.json` (and `data/pty_buffers/`). Live PTY processes cannot be resumed after a CodeAssist server restart; recovered entries are marked as lost on restart and their saved buffer metadata is listed.
+- **PTY restart persistence**: PTY metadata, dimensions, and output buffers are persisted under the
+  configured data directory (`data/pty_sessions.json` and `data/pty_buffers/` by default). Live
+  processes cannot be resumed after a server restart; recovered entries appear in the chat as PTY
+  panels marked lost, with a **Recreate** button that replays the original command and cwd in a new
+  terminal. Environment variables are not persisted wholesale; use an explicit command wrapper if a
+  recovered process needs specific environment setup.
 - **Worktree-aware sessions**: sessions can be bound to a workspace/worktree path inside the configured workspace. The sidebar selector lists git worktrees and is used when creating a new session; click the **WS** button on an existing session row to bind that session to the currently selected path (or back to **Default workspace**). The server rejects paths outside the configured workspace, persists the choice, and — for the active idle session — sends `set_workspace` over WebSocket so the running agent and workspace-scoped tools use the new path immediately. If the socket is not connected, the choice is saved and applies after reconnect.
 
 The existing `process` tool remains available for simpler background process management.
+
+## Workstation worker daemon (experimental)
+
+The optional `codeassist-worker` daemon proves remote tool routing without opening remote writes. It
+connects to the server over `ws://<host>:<port>/ws/worker/<session-id>` with a separate bearer token
+configured as `server.worker_token` (empty disables the endpoint). The session id in the URL is the
+binding: one worker may serve a session at a time, and reconnecting re-registers it.
+
+Only `read`, `glob`, and `grep` route to the worker; every other tool runs locally. The daemon
+executes those tools against its own local workspace and validates paths against that workspace,
+not the server's filesystem. Agent permission rules, saved permissions, session trust, and
+confirmations are still evaluated before a worker call. A disconnected or timed-out worker returns a
+tool error rather than silently executing on the server.
+
+This is an early routing slice: it has no separate UI binding flow and no remote write/shell/git/pty
+execution.
+
+## Searching messages in a session
+
+Press **Ctrl/Cmd+Shift+F** (or the footer search button) to open the message search bar. Results are
+searched with the session's full-text index; the message rendering is the same safe DOM renderer as
+the transcript, so message text is never injected as HTML.
+
+- Results arrive in pages of 50. When another page is available, **Load more** appends it without
+  clearing the first page; a lookahead row determines when the button is shown.
+- Narrow results by **role** (You / Assistant / Tool) and by an ISO **From**/**To** date. Changing a
+  filter reruns the search from the first page. Dates use the message timestamp's calendar date.
+- Click a result to jump to that bubble (or its collapsed Work step for tool messages) and briefly
+  highlight it. Switching sessions clears results, filters, and highlights.
 
 ## Keyboard shortcuts & small behaviors
 
@@ -452,6 +544,6 @@ The existing `process` tool remains available for simpler background process man
 | Show/hide all thinking | Sidebar footer **Show/Hide thinking** button |
 | Toggle theme | Sidebar footer **Light/Dark theme** button (persisted locally) |
 | Configure keybinds | Sidebar footer **Keybinds** button (persisted locally) |
-| Save a context checkpoint | Sidebar footer **Compact context** button (not while streaming) |
+| Save a context checkpoint | Sidebar footer **Compact context** button (queued until an active turn finishes) |
 | Refresh all admin data | Admin header **⟳** button |
 | Jump to an admin section | Click a link in the admin sidebar nav |

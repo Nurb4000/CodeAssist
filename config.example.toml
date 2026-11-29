@@ -57,6 +57,13 @@ workspace = "."
 # Set this to enable Basic Auth for the API
 # password = ""
 
+# Separate bearer token for the read-only worker endpoint
+#   ws://host:port/ws/worker/<session_id>
+# Leave blank (default) to disable the endpoint. This is NOT the server password;
+# workers send it only as "Authorization: Bearer <token>". "env:VAR" reads it from
+# the environment at startup. Restart required after changing.
+# worker_token = ""
+
 [agent]
 name = "CodeAssist"
 default_agent = "default"

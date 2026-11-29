@@ -79,6 +79,9 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
     {"key": "server.password", "section": "server", "field": "password", "type": "str", "secret": True,
      "label": "Password", "description": "Optional access password. Restart required.",
      "group": "Server", "restart_required": True},
+    {"key": "server.worker_token", "section": "server", "field": "worker_token", "type": "str", "secret": True,
+     "label": "Worker token", "description": "Bearer token for /ws/worker/<session_id>. Blank disables the worker endpoint. Stored masked; env:VAR is resolved at startup. Restart required.",
+     "group": "Server", "restart_required": True},
 
     # --- Agent ---
     {"key": "agent.name", "section": "agent", "field": "name", "type": "str",

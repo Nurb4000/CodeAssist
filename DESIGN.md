@@ -93,7 +93,7 @@ CodeAssist/
 │   ├── create_skill.py, create_tool.py
 ├── codeassist/static/             # Web UI
 │   ├── index.html, style.css, app.js
-├── tests/                    # 198 tests
+├── tests/                    # Python + JS tests; run test_runner for current totals
 │   ├── conftest.py, test_agent.py, test_config.py, test_llm.py
 │   ├── test_session.py, test_session_manager.py, test_agents.py
 │   ├── test_routes.py, test_skills.py, test_trust_registry.py
@@ -470,15 +470,20 @@ context compaction (text summary keeps a `[N image attachment(s)]` marker).
 
 ### 8. Frontend (`codeassist/static/`)
 
-A single-page chat interface:
+A vanilla HTML/CSS/JS UI. The chat page (`index.html`) is accompanied by separate
+Tool Manager, Admin/Settings, and Knowledge Base pages linked from the sidebar.
+The chat page uses a collapsible sidebar (sessions, workspace/worktree picker,
+footer actions) plus a main message area; tool calls and thinking render inline
+as collapsible Work steps rather than in a separate output panel.
 
-- **Layout:** Sidebar (sessions) + main chat area + optional tool output panel
-- **Streaming:** WebSocket connection, append text deltas in real-time
-- **Markdown:** Render assistant messages with vendored `marked.js` + `highlight.js` (bundled in `codeassist/static/vendor/`, no CDN dependency)
-- **Tool display:** Collapsible sections showing tool calls and their output
-- **Session management:** Create/switch/delete sessions
-- **Model selector:** Switch between configured models
-- **Dark theme:** Clean, developer-focused UI
+Streaming arrives over WebSocket; assistant prose is rendered with vendored
+`marked.js` + `highlight.js` and sanitized locally. The composer provides a
+per-session agent selector, image/text/audio attachments, and Queue/Steer
+follow-up delivery. Other controls include in-session message search, a command
+palette with slash commands, configurable keybinds, context compaction,
+thinking visibility, a light/dark theme toggle, and session import. The
+effective model is shown in the sidebar footer; there is no in-app model
+selector. See `docs/user-guide.md` for the current UI walkthrough.
 
 ---
 
@@ -492,8 +497,8 @@ A single-page chat interface:
 | Protocols | MCP, LSP, ACP | MCP client, LSP client (full implementation) |
 | UI | TUI + Web + Desktop | Web only |
 | Database | SQLite + Drizzle | SQLite + aiosqlite |
-| Tools | 41+ with permissions | 27 tools with trust/approval |
-| Agent types | build, plan, general, custom | 3 built-in (default, research, review) + dynamic |
+| Tools | 41+ with permissions | Registry-built tool set with trust/approval; enumerate it via `GET /api/tools/list` |
+| Agent types | build, plan, general, custom | Built-in agents plus user-defined agents (see `codeassist/agents.py`) |
 | Git integration | Snapshots, diffs, reverts | Shell-based + git_snapshot tool |
 | Config | JSONC with schema | TOML |
 | Streaming | SSE + WebSocket | WebSocket only |
@@ -501,7 +506,7 @@ A single-page chat interface:
 | Parallel tools | Sequential | Parallel via asyncio.gather() |
 | SSRF protection | N/A (local only) | Full DNS validation, internal TLD blocking |
 | Custom tools | N/A | User-written Python files auto-discovered |
-| Skills | N/A | Markdown files with instructions (4 built-in) |
+| Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` and configured workspace directories |
 | Plugins | N/A | Python modules with hooks |
 | Cost tracking | N/A | Real-time token budget enforcement |
 | Workers | N/A | Local workstation daemon (planned) |
@@ -542,12 +547,12 @@ A single-page chat interface:
 - [x] Write tool backup, grep exclude/context, edit stale-edit detection
 
 ### Phase 4: Advanced Features
-- [x] Multi-agent support (default, research, review)
+- [x] Multi-agent support (built-in agents plus custom agents)
 - [x] MCP client integration
 - [x] LSP client (full implementation with response parsing)
 - [x] Plugin support
 - [x] Custom tools (user-written Python files)
-- [x] Skills system (4 built-in: refactor, debug, optimize, migrate)
+- [x] Skills system (see `codeassist/skills/` for the shipped set)
 - [x] Trust registry (tool approval)
 - [x] Session manager (fork/export/import)
 - [x] Git snapshot/revert tool

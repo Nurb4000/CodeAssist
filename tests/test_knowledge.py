@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 import codeassist.knowledge as knowledge_mod
-from codeassist.knowledge import KnowledgeBase
+from codeassist.knowledge import KnowledgeBase, hash_file_bytes
 from codeassist.session import Session, get_db, init_db
 
 
@@ -589,6 +589,42 @@ class TestFullTextSearch:
         assert results[0]["content"] == "needle in haystack"
 
     @pytest.mark.asyncio
+    async def test_message_search_filters_and_pagination(self):
+        """Role/date filters and limit/offset apply in both search paths."""
+        from codeassist.session import get_db
+
+        await init_db()
+        session = await Session.create("Filtered Search")
+        user_id = await session.add_message("user", "filter needle one")
+        await session.add_message("assistant", "filter needle two")
+        async with get_db() as db:
+            await db.execute(
+                "UPDATE messages SET created_at = ? WHERE id = ?",
+                ("2020-01-01T00:00:00+00:00", user_id),
+            )
+            await db.commit()
+
+        users = await KnowledgeBase.fulltext_search_messages(
+            session.id, "needle", role="user"
+        )
+        assert len(users) == 1
+        assert users[0]["role"] == "user"
+
+        recent = await KnowledgeBase.fulltext_search_messages(
+            session.id, "needle", date_from="2021-01-01"
+        )
+        assert len(recent) == 1
+        assert recent[0]["role"] == "assistant"
+
+        assert not await KnowledgeBase.fulltext_search_messages(
+            session.id, "needle", date_to="2019-01-01"
+        )
+        page = await KnowledgeBase.fulltext_search_messages(
+            session.id, "needle", limit=1, offset=1
+        )
+        assert len(page) == 1
+
+    @pytest.mark.asyncio
     async def test_fulltext_search_sessions(self):
         await init_db()
         session = await Session.create("FTS Test")
@@ -808,6 +844,67 @@ class TestFileSnapshots:
         await init_db()
         history = await KnowledgeBase.get_file_history("nonexistent.py")
         assert history == []
+
+
+class TestFileRestorePoints:
+    @pytest.mark.asyncio
+    async def test_create_complete_discard_and_metadata_only_listing(self):
+        await init_db()
+        session = await Session.create("Restore Test")
+        message_id = await session.add_message("assistant", "tool step")
+        before = b"original bytes\n"
+        after = b"replacement\n"
+
+        point_id = await KnowledgeBase.create_restore_point(
+            session_id=session.id,
+            message_id=message_id,
+            tool_call_id="tc-1",
+            file_path="src/main.py",
+            action="write",
+            existed=True,
+            content=before,
+            content_hash=hash_file_bytes(before),
+            size_bytes=len(before),
+        )
+        listed = await KnowledgeBase.list_restore_points(
+            session.id, message_id=message_id
+        )
+        assert len(listed) == 1
+        assert listed[0]["id"] == point_id
+        assert listed[0]["tool_call_id"] == "tc-1"
+        assert listed[0]["existed"] == 1
+        assert listed[0]["after_hash"] is None
+        # List payloads are metadata-only: preimages never reach API callers.
+        assert "content" not in listed[0]
+
+        full = await KnowledgeBase.get_restore_point(point_id, session_id=session.id)
+        assert full["content"] == before
+
+        assert await KnowledgeBase.complete_restore_point(
+            point_id, hash_file_bytes(after), len(after)
+        )
+        completed = await KnowledgeBase.list_restore_points(session.id)
+        assert completed[0]["after_hash"] == hash_file_bytes(after)
+        assert completed[0]["after_size"] == len(after)
+
+        doomed = await KnowledgeBase.create_restore_point(
+            session_id=session.id,
+            file_path="src/new.py",
+            action="edit",
+            existed=False,
+            content=b"",
+        )
+        assert await KnowledgeBase.discard_restore_point(doomed)
+        assert [row["id"] for row in await KnowledgeBase.list_restore_points(session.id)] == [
+            point_id
+        ]
+
+    @pytest.mark.asyncio
+    async def test_nonexistent_points_are_noops(self):
+        await init_db()
+        assert not await KnowledgeBase.complete_restore_point("missing", "hash", 3)
+        assert not await KnowledgeBase.discard_restore_point("missing")
+        assert await KnowledgeBase.list_restore_points("no-session") == []
 
 
 class TestPeriodFilter:

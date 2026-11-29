@@ -23,8 +23,16 @@ const messageSearchResultsEl = document.getElementById('message-search-results')
 const messageSearchStatusEl = document.getElementById('message-search-status');
 const messageSearchBtn = document.getElementById('message-search-btn');
 const messageSearchCloseBtn = document.getElementById('message-search-close');
+const messageSearchRoleEl = document.getElementById('message-search-role');
+const messageSearchDateFromEl = document.getElementById('message-search-date-from');
+const messageSearchDateToEl = document.getElementById('message-search-date-to');
+const messageSearchMoreBtn = document.getElementById('message-search-more');
 const searchMessagesBtn = document.getElementById('search-messages-btn');
 let messageSearchSeq = 0; // stale-response guard for overlapping searches
+const MESSAGE_SEARCH_PAGE_SIZE = 50; // backend accepts at most 200; use a lookahead row
+let messageSearchOffset = 0;
+let messageSearchHasMore = false;
+let messageSearchLoading = false;
 // Short display labels for built-in agents (shown when the selector is collapsed).
 const AGENT_SHORT = {
     default: 'Full', research: 'Research', review: 'Review',
@@ -103,6 +111,13 @@ let deliveryMode = 'queue';
 // the button's "stopping" state so a click is visibly acknowledged before the
 // server's `cancelled` reply gets back.
 let stopRequested = false;
+// Actions blocked mid-turn (session/agent switch, compact, revert) are queued
+// here and released only on an explicit server `turn_idle` frame. Keeping them
+// visible with a cancel affordance avoids the old silent no-op/error bubbles.
+let pendingControls = [];
+let nextPendingControlId = 1;
+let pendingControlsFlushing = false;
+const MAX_PENDING_CONTROLS = 50;
 
 // Live generation-rate readout for the sidebar footer. Estimated from the
 // streamed output (chars / 4) rather than provider usage: local/self-hosted
@@ -348,12 +363,19 @@ function wireModeSelector() {
     });
 }
 
-async function switchAgent(id) {
-    if (id === currentAgentName) return;
-    if (isStreaming) {
-        showError('Agent is busy, switch when the current turn finishes');
-        return;
-    }
+function switchAgent(id) {
+    if (id === currentAgentName) return Promise.resolve();
+    // The payload is the bare id: switchAgentNow expects a string, not a wrapper.
+    return enqueueControl(
+        'agent_switch',
+        `Switch agent ${id}`,
+        id,
+        switchAgentNow,
+        { coalesceKey: 'agent_switch' },
+    );
+}
+
+function switchAgentNow(id) {
     const listEl = document.getElementById('mode-list');
     if (listEl) listEl.hidden = true;
     if (listEl) listEl.querySelector('.mode-option.active')?.classList.remove('active');
@@ -718,8 +740,11 @@ async function loadWorktreeOptions() {
     }
 }
 
-async function createSession() {
-    if (isStreaming) return; // a live turn owns the socket; creating mid-run would strand it
+function createSession() {
+    return enqueueControl('session_create', 'Create session', {}, createSessionNow);
+}
+
+async function createSessionNow() {
     try {
         const workspace = sessionWorktreeSelect ? sessionWorktreeSelect.value : '';
         const payload = workspace ? { workspace } : {};
@@ -740,12 +765,24 @@ async function createSession() {
 }
 
 function switchSession(id) {
+    // Capture the target immediately, but defer the socket swap until the active
+    // turn is idle. Last target wins if the user clicks several sessions. The
+    // payload is the bare id: switchSessionNow expects a string.
+    return enqueueControl(
+        'session_switch',
+        `Switch session ${String(id).slice(0, 8)}`,
+        id,
+        switchSessionNow,
+        { coalesceKey: 'session_switch' },
+    );
+}
+
+function switchSessionNow(id) {
     // Synchronous on purpose: capture the target id immediately so two overlapping
     // switches cannot interleave. Each call chains runSwitch(id) onto
     // sessionSwitchQueue; runSwitch() re-checks staleness after every await and only
     // one (the last) actually loads + connects. Returns the queue promise so callers
     // that `await switchSession(...)` still settle once the switch finishes.
-    if (isStreaming) return sessionSwitchQueue;
     currentSessionId = id;
     // Search hits belong to the old transcript: invalidate them even when a
     // mid-turn switch bails before loadMessages() gets a chance to do it.
@@ -791,9 +828,18 @@ async function setSessionWorkspace(sessionId) {
     }
 }
 
-async function deleteSession(id) {
-    if (isStreaming) return; // a live turn owns the socket; deleting mid-run would strand it
-    if (!window.confirm('Delete this session? This cannot be undone.')) return;
+function deleteSession(id) {
+    if (!window.confirm('Delete this session? This cannot be undone.')) return Promise.resolve();
+    // deleteSessionNow expects the bare id, not a wrapper object.
+    return enqueueControl(
+        'session_delete',
+        `Delete session ${String(id).slice(0, 8)}`,
+        id,
+        deleteSessionNow,
+    );
+}
+
+async function deleteSessionNow(id) {
     try {
         await api('DELETE', `/api/sessions/${id}`);
         if (currentSessionId === id) {
@@ -1757,9 +1803,19 @@ function setMessageSearchStatus(text) {
 function resetMessageSearch() {
     // Bump before returning so an in-flight search can never paint stale hits.
     messageSearchSeq++;
+    messageSearchOffset = 0;
+    messageSearchHasMore = false;
+    messageSearchLoading = false;
+    if (messageSearchMoreBtn) {
+        messageSearchMoreBtn.hidden = true;
+        messageSearchMoreBtn.disabled = false;
+    }
     if (!messageSearchEl) return;
     messageSearchEl.hidden = true;
     if (messageSearchInputEl) messageSearchInputEl.value = '';
+    if (messageSearchRoleEl) messageSearchRoleEl.value = '';
+    if (messageSearchDateFromEl) messageSearchDateFromEl.value = '';
+    if (messageSearchDateToEl) messageSearchDateToEl.value = '';
     if (messageSearchResultsEl) messageSearchResultsEl.innerHTML = '';
     setMessageSearchStatus('');
     clearMessageHighlights();
@@ -1804,8 +1860,8 @@ function appendSearchSnippet(parent, content, terms, maxLen = 220) {
     if (start + maxLen < text.length) parent.appendChild(document.createTextNode('…'));
 }
 
-function renderMessageSearchResults(results, terms) {
-    messageSearchResultsEl.innerHTML = '';
+function renderMessageSearchResults(results, terms, append = false) {
+    if (!append) messageSearchResultsEl.innerHTML = '';
     for (const result of results) {
         const row = document.createElement('div');
         row.className = 'message-search-result';
@@ -1873,34 +1929,75 @@ function jumpToMessageSearchHit(result) {
     }
 }
 
-async function runMessageSearch() {
+async function runMessageSearch({ append = false } = {}) {
     if (!messageSearchInputEl || !currentSessionId) return;
+    if (append && messageSearchLoading) return;
     const query = messageSearchInputEl.value.trim();
     const terms = messageSearchTerms(query);
     if (!terms.length) {
         messageSearchSeq++;
         messageSearchResultsEl.innerHTML = '';
         clearMessageHighlights();
+        if (messageSearchMoreBtn) messageSearchMoreBtn.hidden = true;
         setMessageSearchStatus('Enter a word or phrase to search.');
         return;
     }
+    if (append) {
+        if (!messageSearchHasMore) return;
+        setMessageSearchStatus('Searching for more…');
+    } else {
+        messageSearchOffset = 0;
+        messageSearchHasMore = false;
+        if (messageSearchMoreBtn) messageSearchMoreBtn.hidden = true;
+        if (messageSearchResultsEl) messageSearchResultsEl.innerHTML = '';
+        clearMessageHighlights();
+        setMessageSearchStatus('Searching…');
+    }
+    const requestOffset = messageSearchOffset;
     const seq = ++messageSearchSeq;
-    setMessageSearchStatus('Searching…');
+    messageSearchLoading = true;
+    if (messageSearchMoreBtn) messageSearchMoreBtn.disabled = true;
     try {
+        const params = [
+            `q=${encodeURIComponent(query)}`,
+            `limit=${MESSAGE_SEARCH_PAGE_SIZE + 1}`,
+            `offset=${requestOffset}`,
+        ];
+        const role = messageSearchRoleEl?.value || '';
+        const dateFrom = messageSearchDateFromEl?.value || '';
+        const dateTo = messageSearchDateToEl?.value || '';
+        if (role) params.push(`role=${encodeURIComponent(role)}`);
+        if (dateFrom) params.push(`date_from=${encodeURIComponent(dateFrom)}`);
+        if (dateTo) params.push(`date_to=${encodeURIComponent(dateTo)}`);
         const path = `/api/sessions/${encodeURIComponent(currentSessionId)}` +
-            `/messages/search?q=${encodeURIComponent(query)}`;
+            `/messages/search?${params.join('&')}`;
         const results = await api('GET', path);
         if (seq !== messageSearchSeq) return; // superseded by a newer search or switch
-        const rows = Array.isArray(results) ? results : [];
-        clearMessageHighlights();
-        renderMessageSearchResults(rows, terms);
-        setMessageSearchStatus(rows.length
-            ? `${rows.length} result${rows.length === 1 ? '' : 's'}`
-            : 'No messages match that search.');
+        const fetched = Array.isArray(results) ? results : [];
+        const rows = fetched.slice(0, MESSAGE_SEARCH_PAGE_SIZE);
+        messageSearchHasMore = fetched.length > MESSAGE_SEARCH_PAGE_SIZE;
+        messageSearchOffset = requestOffset + rows.length;
+        renderMessageSearchResults(rows, terms, append);
+        if (messageSearchMoreBtn) messageSearchMoreBtn.hidden = !messageSearchHasMore;
+        if (!append && !rows.length) {
+            setMessageSearchStatus('No messages match that search.');
+        } else {
+            const total = messageSearchResultsEl?.querySelectorAll('.message-search-result').length || rows.length;
+            const more = messageSearchHasMore ? ' — more available' : '';
+            setMessageSearchStatus(`${total} result${total === 1 ? '' : 's'}${more}`);
+        }
     } catch (e) {
         if (seq !== messageSearchSeq) return;
-        messageSearchResultsEl.innerHTML = '';
+        if (!append) {
+            messageSearchResultsEl.innerHTML = '';
+            if (messageSearchMoreBtn) messageSearchMoreBtn.hidden = true;
+        }
         setMessageSearchStatus(e.message || 'Search failed');
+    } finally {
+        if (seq === messageSearchSeq) {
+            messageSearchLoading = false;
+            if (messageSearchMoreBtn) messageSearchMoreBtn.disabled = false;
+        }
     }
 }
 
@@ -1994,8 +2091,17 @@ function openKeybindsDialog() {
 const keybindsBtn = document.getElementById('keybinds-btn');
 if (keybindsBtn) keybindsBtn.addEventListener('click', openKeybindsDialog);
 if (searchMessagesBtn) searchMessagesBtn.addEventListener('click', openMessageSearch);
-if (messageSearchBtn) messageSearchBtn.addEventListener('click', runMessageSearch);
+if (messageSearchBtn) messageSearchBtn.addEventListener('click', () => runMessageSearch());
 if (messageSearchCloseBtn) messageSearchCloseBtn.addEventListener('click', resetMessageSearch);
+if (messageSearchMoreBtn) {
+    messageSearchMoreBtn.addEventListener('click', () => runMessageSearch({ append: true }));
+}
+for (const filterEl of [messageSearchRoleEl, messageSearchDateFromEl, messageSearchDateToEl]) {
+    if (!filterEl) continue;
+    filterEl.addEventListener('change', () => {
+        if (messageSearchInputEl?.value.trim()) runMessageSearch();
+    });
+}
 if (messageSearchInputEl) {
     messageSearchInputEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
@@ -2414,9 +2520,9 @@ function renderRevertBar() {
     bar.querySelectorAll('[data-action]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const action = btn.getAttribute('data-action');
-            if (action === 'revert-commit') sendWsControl('revert_commit');
-            else if (action === 'revert-clear') sendWsControl('revert_clear');
-            else if (action === 'redo') sendWsControl('redo');
+            if (action === 'revert-commit') queueWsControl('revert_commit', 'Commit revert', 'revert_commit');
+            else if (action === 'revert-clear') queueWsControl('revert_clear', 'Clear revert', 'revert_clear');
+            else if (action === 'redo') queueWsControl('redo', 'Redo', 'redo');
         });
     });
 }
@@ -2429,9 +2535,180 @@ function sendWsControl(type, payload = {}) {
     ws.send(JSON.stringify({ type, ...payload }));
 }
 
+function controlTurnActive() {
+    return isStreaming || runActive || (Array.isArray(pendingTurns) && pendingTurns.length > 0);
+}
+
+function renderPendingControls() {
+    const el = document.getElementById('pending-controls');
+    if (!el) return;
+    el.innerHTML = '';
+    if (!pendingControls.length) {
+        el.hidden = true;
+        return;
+    }
+    el.hidden = false;
+    for (const item of pendingControls) {
+        const row = document.createElement('div');
+        row.className = 'pending-control-row';
+        const label = document.createElement('span');
+        label.textContent = `${item.label} — queued after this turn`;
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'pending-control-cancel';
+        cancel.setAttribute('aria-label', `Cancel queued ${item.label}`);
+        cancel.textContent = 'Cancel';
+        cancel.addEventListener('click', () => cancelPendingControl(item.id));
+        row.appendChild(label);
+        row.appendChild(cancel);
+        el.appendChild(row);
+    }
+    const cancelAll = document.createElement('button');
+    cancelAll.type = 'button';
+    cancelAll.className = 'pending-control-cancel-all';
+    cancelAll.textContent = 'Cancel all';
+    cancelAll.addEventListener('click', () => {
+        pendingControls = [];
+        renderPendingControls();
+        showStatus('Queued actions cancelled.', 'info');
+    });
+    el.appendChild(cancelAll);
+}
+
+function enqueueControl(kind, label, payload, runNow, options = {}) {
+    const item = {
+        id: nextPendingControlId++,
+        kind,
+        label,
+        payload,
+        sessionId: currentSessionId,
+        coalesceKey: options.coalesceKey || null,
+        runNow,
+    };
+    if (!controlTurnActive() && !pendingControlsFlushing && !pendingControls.length) {
+        // Idle controls keep their original synchronous behaviour: callers (and
+        // existing tests) expect a click to send its frame before returning.
+        try {
+            return Promise.resolve(runNow(payload));
+        } catch (e) {
+            showError(e.message || `${label} failed`);
+            return Promise.resolve();
+        }
+    }
+    if (item.coalesceKey) {
+        pendingControls = pendingControls.filter((x) => x.coalesceKey !== item.coalesceKey);
+    }
+    if (pendingControls.length >= MAX_PENDING_CONTROLS) {
+        showError(`Too many queued actions (limit ${MAX_PENDING_CONTROLS}).`);
+        return Promise.resolve();
+    }
+    pendingControls.push(item);
+    renderPendingControls();
+    showStatus(`${label} queued after this turn.`, 'info');
+    return Promise.resolve();
+}
+
+const IMMEDIATE_CONTROL_KINDS = new Set(['session_switch', 'session_create', 'session_delete']);
+
+function flushPendingControls({ force = false } = {}) {
+    if (pendingControlsFlushing || !pendingControls.length) return Promise.resolve();
+    // `turn_idle` is server authority: the turn_state lock has been released.
+    // The local `done` handler may still be finishing async UI work, so do not
+    // let its transient isStreaming/runActive flags swallow the idle boundary.
+    // Follow-up turns remain a hard gate: they are queued locally and will earn
+    // their own `turn_idle` once they finish.
+    if (force ? (Array.isArray(pendingTurns) && pendingTurns.length > 0) : controlTurnActive()) {
+        return Promise.resolve();
+    }
+    pendingControlsFlushing = true;
+    const batch = pendingControls;
+    pendingControls = [];
+    renderPendingControls();
+
+    const eligible = batch.filter((item) => {
+        if (!IMMEDIATE_CONTROL_KINDS.has(item.kind) && item.sessionId !== currentSessionId) {
+            showStatus(`Skipped queued action for another session: ${item.label}`, 'info');
+            return false;
+        }
+        return true;
+    });
+    const runItem = (item) => {
+        try {
+            // Start each control synchronously: queued switches/compacts must be
+            // observable on the same tick as the server's idle boundary. Async
+            // controls are chained below so their side effects stay ordered.
+            return Promise.resolve(item.runNow(item.payload)).catch((e) => {
+                showError(e.message || `${item.label} failed`);
+            });
+        } catch (e) {
+            showError(e.message || `${item.label} failed`);
+            return Promise.resolve();
+        }
+    };
+    const finish = () => {
+        pendingControlsFlushing = false;
+        renderPendingControls();
+    };
+    const needsRevertRefresh = batch.some((x) =>
+        ['revert_stage', 'revert_commit', 'revert_clear', 'redo', 'undo'].includes(x.kind));
+
+    let chain;
+    if (needsRevertRefresh) {
+        // Revert controls still refresh advisory state before acting.
+        chain = refreshRevertState().then(() => {
+            let queued = Promise.resolve();
+            for (const item of eligible) queued = queued.then(() => runItem(item));
+            return queued;
+        });
+    } else if (eligible.length) {
+        chain = runItem(eligible[0]);
+        for (const item of eligible.slice(1)) {
+            chain = chain.then(() => runItem(item));
+        }
+    } else {
+        chain = Promise.resolve();
+    }
+    chain.then(finish, finish);
+    return chain;
+}
+
+function cancelPendingControl(id) {
+    const before = pendingControls.length;
+    pendingControls = pendingControls.filter((x) => x.id !== id);
+    if (pendingControls.length !== before) {
+        renderPendingControls();
+        showStatus('Queued action cancelled.', 'info');
+    }
+}
+
+function queueWsControl(kind, label, type, payload = {}) {
+    return enqueueControl(kind, label, payload, () => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            showStatus('Connect to a session first.', 'error');
+            return;
+        }
+        ws.send(JSON.stringify({ type, ...payload }));
+    });
+}
+
+function queueCompact() {
+    return enqueueControl('compact', 'Compact context', {}, performCompactNow, {
+        coalesceKey: 'compact',
+    });
+}
+
+function performCompactNow() {
+    if (!currentSessionId || !ws || ws.readyState !== WebSocket.OPEN) {
+        showStatus('Connect to a session before compacting.', 'error');
+        return;
+    }
+    if (compactBtn) compactBtn.disabled = true;
+    ws.send(JSON.stringify({ type: 'compact' }));
+}
+
 function stageRevertAt(messageId) {
     if (!messageId) return;
-    sendWsControl('revert_stage', { message_id: messageId });
+    return queueWsControl('revert_stage', 'Stage revert', 'revert_stage', { message_id: messageId });
 }
 
 async function showMessageDiff(messageId) {
@@ -2439,17 +2716,56 @@ async function showMessageDiff(messageId) {
     try {
         const data = await api('GET', `/api/sessions/${currentSessionId}/messages/${messageId}/diff`);
         const files = data.files || [];
-        if (!files.length) {
-            showStatus('No file snapshot diff recorded for this message.', 'info');
+        const restorePoints = data.restore_points || [];
+        if (!files.length && !restorePoints.length) {
+            showStatus('No file changes recorded for this message.', 'info');
             return;
         }
         const rows = files.map((f) => {
             const preview = f.content_preview ? `<pre class="diff-preview-block">${escapeHtml(String(f.content_preview))}</pre>` : '<div class="diff-preview-empty">No preview captured.</div>';
             return `<div class="diff-file"><div class="diff-file-head"><code>${escapeHtml(f.file_path || '')}</code><span class="diff-file-meta">${escapeHtml(f.action || '')}${f.size_bytes != null ? ` · ${Number(f.size_bytes)} bytes` : ''}</span></div>${preview}</div>`;
         }).join('');
-        const body = `<div class="diff-modal"><p class="diff-modal-meta">Message <code>${escapeHtml(String(messageId).slice(0,8))}</code>${data.reverted ? ' · <span class="revert-pill">reverted</span>' : ''}</p>${rows}</div>`;
+        const restoreRows = restorePoints.map((p) => {
+            const meta = `${escapeHtml(p.action || 'write')}${p.size_bytes != null ? ` · ${Number(p.size_bytes)} bytes` : ''}${p.existed ? '' : ' · created'}`;
+            return `<div class="diff-file"><div class="diff-file-head"><code>${escapeHtml(p.file_path || '')}</code><span class="diff-file-meta">${meta}</span></div></div>`;
+        }).join('');
+        // Restore is an explicit, destructive action: never offer it mid-turn.
+        const restoreUi = restorePoints.length ? `<div class="restore-panel">
+            <button type="button" class="modal-btn" id="diff-restore-btn"${controlTurnActive() ? ' disabled' : ''}>Restore files from this turn</button>
+            <p class="restore-note">Rewinds these files to their state before the write/edit calls. A dry run checks for conflicts first; the restore is all-or-nothing.</p>
+            <div id="restore-plan"></div>
+        </div>` : '';
+        const body = `<div class="diff-modal"><p class="diff-modal-meta">Message <code>${escapeHtml(String(messageId).slice(0,8))}</code>${data.reverted ? ' · <span class="revert-pill">reverted</span>' : ''}</p>${rows}${restoreRows}${restoreUi}</div>`;
         const bd = openModal(`<h3 class="modal-title">Message diff</h3>${body}`, `<button class="modal-btn primary" id="diff-close-btn">Close</button>`);
         bd.querySelector('#diff-close-btn').addEventListener('click', () => bd.remove());
+        const restoreBtn = bd.querySelector('#diff-restore-btn');
+        if (restoreBtn) restoreBtn.addEventListener('click', async () => {
+            const planEl = bd.querySelector('#restore-plan');
+            restoreBtn.disabled = true;
+            planEl.textContent = 'Checking for conflicts…';
+            const endpoint = `/api/sessions/${currentSessionId}/messages/${messageId}/restore-files`;
+            try {
+                const plan = await api('POST', endpoint, { dry_run: true });
+                planEl.innerHTML = `<pre class="restore-plan">${escapeHtml(JSON.stringify(plan.plan || [], null, 2))}</pre>`;
+                if ((plan.conflicts || 0) > 0) {
+                    showError(`${plan.conflicts} file(s) changed since this turn; nothing was restored.`);
+                    restoreBtn.disabled = false;
+                    return;
+                }
+                if (!window.confirm('Restore these files to their pre-turn state? Current contents will be overwritten.')) {
+                    restoreBtn.disabled = false;
+                    return;
+                }
+                const result = await api('POST', endpoint, { dry_run: false });
+                showStatus(`Restored ${(result.restored || []).length} file(s).`, 'success');
+                restoreBtn.textContent = 'Files restored';
+                restoreBtn.disabled = true;
+            } catch (e) {
+                showError(e.message || 'Failed to restore files');
+                planEl.textContent = '';
+                restoreBtn.disabled = false;
+            }
+        });
     } catch (e) {
         showError(e.message || 'Failed to load message diff');
     }
@@ -2475,39 +2791,23 @@ function showCommandHelp() {
 
 function runBuiltinCommand(name, args = '') {
     if (name === 'compact') {
-        if (compactBtn) compactBtn.click();
+        queueCompact();
         return true;
     }
     if (name === 'undo') {
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-            showStatus('Connect to a session before undoing a turn.', 'error');
-        } else {
-            ws.send(JSON.stringify({ type: 'undo' }));
-        }
+        queueWsControl('undo', 'Undo turn', 'undo');
         return true;
     }
     if (name === 'redo') {
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-            showStatus('Connect to a session before redoing.', 'error');
-        } else {
-            ws.send(JSON.stringify({ type: 'redo' }));
-        }
+        queueWsControl('redo', 'Redo', 'redo');
         return true;
     }
     if (name === 'revert-clear') {
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-            showStatus('Connect to a session before clearing a revert.', 'error');
-        } else {
-            ws.send(JSON.stringify({ type: 'revert_clear' }));
-        }
+        queueWsControl('revert_clear', 'Clear revert', 'revert_clear');
         return true;
     }
     if (name === 'revert-commit') {
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-            showStatus('Connect to a session before committing a revert.', 'error');
-        } else {
-            ws.send(JSON.stringify({ type: 'revert_commit' }));
-        }
+        queueWsControl('revert_commit', 'Commit revert', 'revert_commit');
         return true;
     }
     if (name === 'stop') {
@@ -2817,6 +3117,7 @@ function connectWS() {
         }
         updateConnectionStatus('connected');
         refreshRevertState();
+        flushPendingControls();
         // (Re)arm the keepalive; clear any stale timer first.
         if (pingTimer) clearInterval(pingTimer);
         pingTimer = setInterval(() => {
@@ -2971,13 +3272,21 @@ function connectWS() {
             showAutomationResult(data);
         } else if (data.type === 'pty_output') {
             handlePtyOutput(data);
+        } else if (data.type === 'pty_state') {
+            handlePtyState(data);
         } else if (data.type === 'error') {
             hideProgress();
-            if (compactBtn) compactBtn.disabled = false;
-            endRun();
-            ensureMainMessage().querySelector('.message-content').innerHTML += `<p style="color:var(--red);margin-top:8px;">Error: ${escapeHtml(data.message)}</p>`;
-            scrollToBottom();
-            setBusy(false);
+            if (data.scope === 'control') {
+                // A rejected out-of-band control must not end a still-streaming
+                // turn or re-arm the compact button prematurely.
+                showStatus(data.message || 'Action could not be completed.', 'error');
+            } else {
+                if (compactBtn) compactBtn.disabled = false;
+                endRun();
+                ensureMainMessage().querySelector('.message-content').innerHTML += `<p style="color:var(--red);margin-top:8px;">Error: ${escapeHtml(data.message)}</p>`;
+                scrollToBottom();
+                setBusy(false);
+            }
         } else if (data.type === 'refusal') {
             // Distinct from 'error': a refusal is a provider policy decision,
             // not a malfunction, and retrying the same request won't help. Show
@@ -3067,6 +3376,10 @@ function connectWS() {
                 // after compaction when the estimate can be stale.
                 updateContextUsageFromPrompt(usage.prompt_tokens);
             }
+        } else if (data.type === 'turn_idle') {
+            // Server authority: turn_state has been cleared and no queued
+            // follow-up has started yet, so deferred controls are safe now.
+            flushPendingControls({ force: true });
         }
     };
 
@@ -3074,6 +3387,11 @@ function connectWS() {
         wsConnected = false;
         if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
         updateConnectionStatus('disconnected');
+        if (pendingControls.length) {
+            pendingControls = [];
+            renderPendingControls();
+            showStatus('Queued actions were cancelled because the connection dropped.', 'info');
+        }
         // A drop while a turn is streaming used to wedge the UI: no `done`/
         // `error` can ever arrive now, so isStreaming stayed true, Stop stayed
         // busy, the input stayed disabled, and the reconnect below was gated on
@@ -3361,14 +3679,23 @@ function ensurePtyPanel(ptyId, meta = {}) {
     title.className = 'pty-panel-title';
     const status = document.createElement('span');
     status.className = 'pty-panel-status';
+    const recreate = document.createElement('button');
+    recreate.type = 'button';
+    recreate.className = 'pty-recreate-btn';
+    recreate.textContent = 'Recreate';
+    recreate.title = 'Start a new PTY with this session’s saved command and cwd';
+    recreate.hidden = true;
+    recreate.addEventListener('click', () => requestPtyRecreate(ptyId, panel));
     summary.appendChild(title);
     summary.appendChild(status);
+    summary.appendChild(recreate);
     const pre = document.createElement('pre');
     pre.className = 'pty-panel-body';
     panel.appendChild(summary);
     panel.appendChild(pre);
     panel._title = title;
     panel._status = status;
+    panel._recreate = recreate;
     panel._body = pre;
     panel._meta = {};
     ptyPanels.set(ptyId, panel);
@@ -3385,13 +3712,65 @@ function updatePtyPanel(ptyId, meta = {}) {
     panel._title.textContent = `PTY ${ptyId}${cmd}`;
     const alive = m.alive !== false && m.event !== 'exit' && m.event !== 'killed';
     const rc = m.returncode != null ? ` (${m.returncode})` : '';
-    panel._status.textContent = alive ? 'running' : `exited${rc}`;
-    panel._status.dataset.state = alive ? 'running' : 'exited';
+    // A persisted row with no live process is a restore candidate, not a
+    // running terminal. Offer recreate only when we have command+cwd to replay.
+    const lost = (m.lost_on_restart || m.recovered) && !alive;
+    if (lost) {
+        panel._status.textContent = m.can_recreate === false ? 'lost after restart' : 'lost after restart · recreate available';
+        panel._status.dataset.state = 'exited';
+        panel._recreate.hidden = m.can_recreate === false || controlTurnActive();
+    } else {
+        panel._status.textContent = alive ? 'running' : `exited${rc}`;
+        panel._status.dataset.state = alive ? 'running' : 'exited';
+        panel._recreate.hidden = true;
+    }
+}
+
+function requestPtyRecreate(ptyId) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        showStatus('Connect to a session before recreating a PTY.', 'error');
+        return;
+    }
+    if (controlTurnActive()) {
+        showStatus('Finish the current turn before recreating a PTY.', 'info');
+        return;
+    }
+    const panel = ptyPanels.get(ptyId);
+    ws.send(JSON.stringify({
+        type: 'pty_recreate',
+        pty_id: ptyId,
+        rows: panel && panel._meta && panel._meta.rows ? Number(panel._meta.rows) : null,
+        cols: panel && panel._meta && panel._meta.cols ? Number(panel._meta.cols) : null,
+    }));
+    if (panel) panel._status.textContent = 'recreating…';
+}
+
+function handlePtyState(data) {
+    for (const raw of data.sessions || []) {
+        // Persisted rows use `id`; live events use `pty_id`.
+        const ptyId = raw && (raw.id || raw.pty_id);
+        if (!ptyId) continue;
+        const meta = { ...raw, pty_id: ptyId };
+        const panel = ensurePtyPanel(ptyId, meta);
+        if (!panel._body.textContent && meta.buffer_chars) {
+            panel._body.textContent = `[saved output buffer: ${Number(meta.buffer_chars)} bytes]`;
+        }
+        updatePtyPanel(ptyId, meta);
+    }
 }
 
 function handlePtyOutput(data) {
     const ptyId = data.pty_id;
     if (!ptyId) return;
+    // A recreated PTY is a new row; retire the button on its lost parent.
+    if (data.parent_pty_id) {
+        const parent = ptyPanels.get(data.parent_pty_id);
+        if (parent && parent !== ptyPanels.get(ptyId)) {
+            parent._recreate.hidden = true;
+            parent._status.textContent = `recreated as ${ptyId}`;
+            parent._status.dataset.state = 'exited';
+        }
+    }
     const panel = ensurePtyPanel(ptyId, data);
     updatePtyPanel(ptyId, data);
     if (data.output) {
@@ -3953,20 +4332,7 @@ stopBtn.addEventListener('click', () => {
 newSessionBtn.addEventListener('click', createSession);
 if (sessionWorktreeRefreshBtn) sessionWorktreeRefreshBtn.addEventListener('click', loadWorktreeOptions);
 
-if (compactBtn) {
-    compactBtn.addEventListener('click', () => {
-        if (!currentSessionId || !ws || ws.readyState !== WebSocket.OPEN) {
-            showStatus('Connect to a session before compacting.', 'error');
-            return;
-        }
-        if (isStreaming) {
-            showStatus('Wait for the current turn to finish before compacting.', 'info');
-            return;
-        }
-        compactBtn.disabled = true;
-        ws.send(JSON.stringify({ type: 'compact' }));
-    });
-}
+if (compactBtn) compactBtn.addEventListener('click', queueCompact);
 
 const toggleThinkingBtn = document.getElementById('toggle-thinking-btn');
 if (toggleThinkingBtn) {

@@ -708,7 +708,8 @@ MAX_QUEUED_MESSAGES = 100
 # Bumped when the client/server follow-up protocol changes. v2 adds explicit
 # `delivery: "queue" | "steer"` on user_message and the `steer_queued` /
 # `steered` acknowledgement frames. Missing `delivery` still means "queue".
-WS_PROTOCOL_VERSION = 2
+# v3 adds the `turn_idle` frame emitted after turn_state is cleared.
+WS_PROTOCOL_VERSION = 3
 VALID_DELIVERY = ("queue", "steer")
 ALLOWED_IMAGE_MIME = ("image/png", "image/jpeg", "image/webp", "image/gif")
 
@@ -909,6 +910,67 @@ def _parse_audio_attachments(audio) -> tuple[list[dict], str | None]:
     return attachments, None
 
 
+@app.websocket("/ws/worker/{session_id}")
+async def worker_websocket_endpoint(websocket: WebSocket, session_id: str):
+    """Bind one read-only workstation worker to one chat session.
+
+    Declared before the chat endpoint so the literal ``worker`` path is not
+    swallowed by ``/ws/{session_id}``. Worker sockets are a tool transport, never
+    UI clients: they stay out of ``_active_websockets``/``_ws_sessions`` and do
+    not receive session broadcasts.
+    """
+    from .worker_protocol import (
+        WORKER_AUTH_CLOSE_CODE,
+        WorkerProtocolError,
+        check_worker_token,
+        receive_worker_frame,
+    )
+    from .worker_registry import WorkerAlreadyBound, register_worker, worker_registry
+
+    cfg = get_config()
+    token = getattr(cfg.server, "worker_token", "") or ""
+    await websocket.accept()
+    if not token or not check_worker_token(dict(websocket.headers), token):
+        await websocket.close(code=WORKER_AUTH_CLOSE_CODE)
+        return
+    # A worker must not pin itself to a session that was never created. The chat
+    # endpoint uses get_or_create; a worker deliberately does not.
+    if not await worker_registry.session_exists(session_id):
+        await websocket.close(code=1008)
+        return
+    try:
+        await register_worker(worker_registry, session_id, websocket)
+    except WorkerAlreadyBound:
+        log.warning("A worker is already bound to session %s", session_id)
+        await websocket.close(code=1008)
+        return
+    except WorkerProtocolError as exc:
+        log.warning("Worker registration failed for session %s: %s", session_id, exc)
+        await websocket.close(code=WORKER_AUTH_CLOSE_CODE)
+        return
+
+    try:
+        while True:
+            frame = await receive_worker_frame(websocket)
+            if frame is None:
+                break
+            if frame.get("type") not in ("result", "error"):
+                continue
+            binding = worker_registry.get(session_id)
+            if binding is None or binding.websocket is not websocket:
+                break
+            if frame["type"] == "result":
+                binding.handle_result(frame)
+            else:
+                binding.handle_error(frame)
+    except WebSocketDisconnect:
+        pass
+    except WorkerProtocolError as exc:
+        log.warning("Bad worker frame from session %s: %s", session_id, exc)
+    finally:
+        await worker_registry.unbind(session_id, websocket)
+
+
 @app.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
     import asyncio
@@ -1056,6 +1118,20 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         if hasattr(pty_tool, "set_event_sink"):
             pty_tool.set_event_sink(_pty_sink, session_id=session_id)
 
+        # Recovered rows live only in the PTY tool's persisted state. Send the
+        # ones belonging to this session so the UI can offer recreation after a
+        # server restart (no live process can be reattached).
+        if hasattr(pty_tool, "get_session_state"):
+            try:
+                pty_state = [
+                    row for row in pty_tool.get_session_state()
+                    if isinstance(row, dict) and row.get("session_id") == session_id
+                ]
+                if pty_state:
+                    await websocket.send_json({"type": "pty_state", "sessions": pty_state})
+            except Exception:  # noqa: BLE001 - PTY state is best-effort
+                log.debug("Could not send recovered PTY state", exc_info=True)
+
     def build_agent(agent_name: str):
         """Build a fresh Agent for `agent_name`.
 
@@ -1098,10 +1174,21 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         if pty_tool and hasattr(pty_tool, "workspace"):
             pty_tool.workspace = session_workspace
 
+        # A bound worker owns read/glob/grep for this session. Wrap the registry
+        # per agent (never mutate the global one) so the agent's permission and
+        # confirmation checks still see the same tool schemas. A worker that
+        # binds later takes effect on the next turn, which is also when this
+        # factory runs.
+        runtime_tools = tools
+        from .worker_registry import worker_registry
+        if worker_registry.is_bound(session_id):
+            from .worker_tools import RoutedToolRegistry
+            runtime_tools = RoutedToolRegistry(tools, session_id, session_workspace)
+
         return Agent(
             runtime_cfg,
             session,
-            tools,
+            runtime_tools,
             prompt,
             agent_ruleset=(config_obj.permissions.to_ruleset() if config_obj else None),
             max_steps=config_obj.steps if config_obj else None,
@@ -1271,6 +1358,16 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     except asyncio.QueueFull:
                         log.warning("Dropping late steer: follow-up queue is full")
             end_turn(session_id)
+            # Explicit idle boundary: `done` is emitted before the finally block,
+            # so flushing queued UI intents on it can still race turn_state. Only
+            # announce it when no follow-up is waiting -- on a queued turn the
+            # receive loop would otherwise start the next run while the client is
+            # dispatching deferred controls.
+            if pending.empty():
+                try:
+                    await websocket.send_json({"type": "turn_idle"})
+                except Exception:  # noqa: BLE001, S110
+                    pass
 
     async def _run_manual_compact():
         """Save a checkpoint without blocking the WebSocket receive loop.
@@ -1292,6 +1389,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 await websocket.send_json({
                     "type": "error",
                     "message": result.get("reason") or "Nothing to compact yet.",
+                    "scope": "control",
                 })
         except asyncio.CancelledError:
             raise
@@ -1303,6 +1401,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 await websocket.send_json({
                     "type": "error",
                     "message": "Could not save a context checkpoint.",
+                    "scope": "control",
                 })
             except Exception:  # noqa: BLE001, S110
                 pass
@@ -1461,7 +1560,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     # stale (and could strand tool_calls with no results), so the
                     # edit has to wait for the turn to finish -- same guard the
                     # user_message path applies.
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait", "scope": "control"})
                     continue
                 deleted = await session.undo_last_turn()
                 await websocket.send_json({
@@ -1474,10 +1573,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 # agent's working context is being mutated by the loop, and the
                 # DB snapshot could still hold an unfinalized placeholder.
                 if agent_task and not agent_task.done():
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait", "scope": "control"})
                     continue
                 if compact_task and not compact_task.done():
-                    await websocket.send_json({"type": "error", "message": "Compaction already in progress"})
+                    await websocket.send_json({"type": "error", "message": "Compaction already in progress", "scope": "control"})
                     continue
                 await websocket.send_json({
                     "type": "compacting",
@@ -1489,7 +1588,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
             elif data.get("type") == "rollback":
                 if agent_task and not agent_task.done():
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait", "scope": "control"})
                     continue
                 message_id = data.get("message_id")
                 if message_id:
@@ -1501,21 +1600,21 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
             elif data.get("type") == "revert_stage":
                 if agent_task and not agent_task.done():
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait", "scope": "control"})
                     continue
                 message_id = data.get("message_id")
                 if not message_id:
-                    await websocket.send_json({"type": "error", "message": "message_id is required"})
+                    await websocket.send_json({"type": "error", "message": "message_id is required", "scope": "control"})
                     continue
                 try:
                     result = await session.stage_revert(message_id)
                     await websocket.send_json({"type": "revert_staged", **result})
                 except ValueError as e:
-                    await websocket.send_json({"type": "error", "message": str(e)})
+                    await websocket.send_json({"type": "error", "message": str(e), "scope": "control"})
 
             elif data.get("type") == "revert_clear":
                 if agent_task and not agent_task.done():
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait", "scope": "control"})
                     continue
                 cleared = await session.clear_revert_state()
                 await websocket.send_json({
@@ -1527,17 +1626,41 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
             elif data.get("type") == "revert_commit":
                 if agent_task and not agent_task.done():
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait", "scope": "control"})
                     continue
                 result = await session.commit_revert()
                 await websocket.send_json({"type": "revert_committed", **result})
 
             elif data.get("type") == "redo":
                 if agent_task and not agent_task.done():
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, please wait", "scope": "control"})
                     continue
                 result = await session.redo()
                 await websocket.send_json({"type": "redo_done", **result})
+
+            elif data.get("type") == "pty_recreate":
+                pty_id = data.get("pty_id")
+                if not isinstance(pty_id, str) or not pty_id:
+                    await websocket.send_json({"type": "error", "message": "pty_id is required", "scope": "control"})
+                    continue
+                if (agent_task and not agent_task.done()) or slot_busy:
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, recreate after the turn", "scope": "control"})
+                    continue
+                if not pty_tool or not hasattr(pty_tool, "recreate_session"):
+                    await websocket.send_json({"type": "error", "message": "PTY support is unavailable", "scope": "control"})
+                    continue
+                try:
+                    result = await pty_tool.recreate_session(
+                        pty_id,
+                        rows=data.get("rows"),
+                        cols=data.get("cols"),
+                        session_id=session_id,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    await websocket.send_json({"type": "error", "message": f"Failed to recreate PTY: {e}", "scope": "control"})
+                    continue
+                if result.error:
+                    await websocket.send_json({"type": "error", "message": result.output, "scope": "control"})
 
             elif data.get("type") == "confirm_response":
                 confirm_id = data.get("id")
@@ -1585,12 +1708,14 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                         await websocket.send_json({
                             "type": "error",
                             "message": f"Agent '{agent_name}' not found",
+                            "scope": "control",
                         })
                         continue
                     if agent_task and not agent_task.done():
                         await websocket.send_json({
                             "type": "error",
                             "message": "Agent is busy, switch when the current turn finishes",
+                            "scope": "control",
                         })
                         continue
                     await session.set_agent_name(agent_name)
@@ -1610,7 +1735,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
             elif data.get("type") == "set_workspace":
                 if agent_task and not agent_task.done() or slot_busy:
-                    await websocket.send_json({"type": "error", "message": "Agent is busy, change workspace when idle"})
+                    await websocket.send_json({"type": "error", "message": "Agent is busy, change workspace when idle", "scope": "control"})
                     continue
                 raw = data.get("workspace")
                 try:
@@ -1620,17 +1745,17 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                         base = cfg.workspace.resolve()
                         candidate = Path(str(raw)).expanduser().resolve()
                         if candidate != base and base not in candidate.parents:
-                            await websocket.send_json({"type": "error", "message": "Workspace must be inside configured workspace"})
+                            await websocket.send_json({"type": "error", "message": "Workspace must be inside configured workspace", "scope": "control"})
                             continue
                         if not candidate.exists() or not candidate.is_dir():
-                            await websocket.send_json({"type": "error", "message": "Workspace directory does not exist"})
+                            await websocket.send_json({"type": "error", "message": "Workspace directory does not exist", "scope": "control"})
                             continue
                         await session.set_workspace(str(candidate))
                     new_ws = await refresh_session_workspace()
                     agent = build_agent(current_agent_name)
                     await websocket.send_json({"type": "workspace_changed", "workspace": str(new_ws), "session_id": session_id})
                 except Exception as e:  # noqa: BLE001
-                    await websocket.send_json({"type": "error", "message": f"Failed to set workspace: {e}"})
+                    await websocket.send_json({"type": "error", "message": f"Failed to set workspace: {e}", "scope": "control"})
 
             elif data.get("type") == "approve_tool":
                 file_path = data.get("file_path")
@@ -1645,7 +1770,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 try:
                     resolved = validate_path(file_path, cfg.workspace)
                 except WorkspaceViolationError as e:
-                    await websocket.send_json({"type": "error", "message": str(e)})
+                    await websocket.send_json({"type": "error", "message": str(e), "scope": "control"})
                     continue
                 if trust_registry:
                     trust_registry.approve(resolved)
@@ -1666,7 +1791,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 try:
                     resolved = validate_path(file_path, cfg.workspace)
                 except WorkspaceViolationError as e:
-                    await websocket.send_json({"type": "error", "message": str(e)})
+                    await websocket.send_json({"type": "error", "message": str(e), "scope": "control"})
                     continue
                 if trust_registry:
                     trust_registry.reject(resolved)

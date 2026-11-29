@@ -33,6 +33,7 @@ browser = [
 
 [project.scripts]
 codeassist = "codeassist.cli:main"
+codeassist-worker = "codeassist.worker:main"
 
 [tool.ruff]
 # ruff's default rule set is not stable across releases: it has grown from ~60

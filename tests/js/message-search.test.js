@@ -203,3 +203,53 @@ test('search results survive a live turn without breaking the flow layout', asyn
   assert.equal(env.document.querySelector('#messages').querySelector('.message-search'), null);
   assert.deepEqual(env.errors, []);
 });
+
+test('search requests a lookahead page and Load more appends the next page', async () => {
+  const first = Array.from({ length: 51 }, (_, i) => ({
+    id: `r${i}`, role: 'user', content: `needle result ${i}`,
+  }));
+  const second = [{ id: 'last', role: 'user', content: 'needle final result' }];
+  let call = 0;
+  const env = await boot({
+    fixtures: {
+      ...fixtures(),
+      '/api/sessions/session-1/messages/search': () => ++call === 1 ? first : second,
+    },
+  });
+
+  await search(env, 'needle');
+  assert.equal(env.document.querySelectorAll('.message-search-result').length, 50);
+  assert.match(env.requests.find((r) => r.includes('/messages/search?')),
+    /limit=51&offset=0/);
+  const moreBtn = env.document.getElementById('message-search-more');
+  assert.equal(moreBtn.hidden, false, 'a lookahead row reveals Load more');
+  assert.match(env.document.getElementById('message-search-status').textContent, /more available/);
+
+  moreBtn.click();
+  await gap();
+  assert.equal(env.document.querySelectorAll('.message-search-result').length, 51);
+  assert.ok(env.requests.some((r) => r.includes('/messages/search?') && r.includes('offset=50')));
+  assert.equal(moreBtn.hidden, true, 'the short second page hides Load more');
+  assert.deepEqual(env.errors, []);
+});
+
+test('changing a filter restarts search with role and date params', async () => {
+  const env = await boot({ fixtures: fixtures([]) });
+  await search(env, 'needle');
+  const role = env.document.getElementById('message-search-role');
+  role.value = 'assistant';
+  role.dispatchEvent(new env.window.Event('change', { bubbles: true }));
+  await gap();
+
+  const filtered = env.requests.filter((r) => r.includes('/messages/search?')).at(-1);
+  assert.match(filtered, /role=assistant/);
+  assert.match(filtered, /limit=51&offset=0/);
+
+  const from = env.document.getElementById('message-search-date-from');
+  from.value = '2026-01-01';
+  from.dispatchEvent(new env.window.Event('change', { bubbles: true }));
+  await gap();
+  assert.match(env.requests.filter((r) => r.includes('/messages/search?')).at(-1),
+    /date_from=2026-01-01/);
+  assert.deepEqual(env.errors, []);
+});

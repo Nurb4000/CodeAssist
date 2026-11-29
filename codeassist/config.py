@@ -47,6 +47,9 @@ class ServerConfig:
     port: int = 8090
     workspace: str = "."
     password: str = ""
+    # Separate bearer token for /ws/worker/<session_id>. Never reuse password.
+    # Empty disables the worker endpoint entirely.
+    worker_token: str = ""
 
 
 @dataclass
@@ -563,6 +566,12 @@ class Config:
         if api_key.startswith("env:"):
             api_key = os.environ.get(api_key[4:], "")
 
+        # Worker token is its own secret. "env:VAR" follows the same convention
+        # as llm.api_key / remote_test_vm.password so it can stay out of TOML.
+        worker_token = str(raw.get("server", {}).get("worker_token", "") or "")
+        if worker_token.startswith("env:"):
+            worker_token = os.environ.get(worker_token[4:], "")
+
         config = cls(
             llm=LLMConfig(
                 provider=llm_raw.get("provider", "openai"),
@@ -589,6 +598,7 @@ class Config:
                 port=raw.get("server", {}).get("port", 8090),
                 workspace=raw.get("server", {}).get("workspace", "."),
                 password=raw.get("server", {}).get("password", ""),
+                worker_token=worker_token,
             ),
             agent=AgentConfig(
                 max_iterations=raw.get("agent", {}).get("max_iterations", 200),
