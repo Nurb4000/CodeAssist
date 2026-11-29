@@ -234,7 +234,8 @@ transcript is now *persisted* as a checkpoint for the session:
 - **Budget rollover is different** — when a session hits its cumulative token budget, CodeAssist
   *does* rewrite history into a `[Conversation checkpoint]` row so work can continue with fresh
   headroom. That is a deliberate, destructive reset (see "Session budget and rollover" in the
-  README), and it clears any saved context checkpoint.
+  README), and it clears any saved context checkpoint. The counter is shared across turns and
+  reconnects for the same session; it is in-memory only, so restarting the server starts over.
 
 ## Footer telemetry: model, context, tokens
 
@@ -572,7 +573,8 @@ recommended setup) and in your mounted workspace. When the server restarts:
   and messages — including partial assistant text saved when a turn was cancelled or the server
   crashed mid-stream. Also durable: attachments, the message search index, compacted context
   checkpoints, staged/committed reverts with redo stacks, and write/edit restore-point metadata
-  with preimages and generated patches. Oversized tool outputs remain as files in the workspace.
+  with preimages and generated patches. Oversized tool outputs remain as files in the workspace,
+  under `runtime/tool-output/` with the full session id in the filename.
 - **Recoverable but needs an action:** PTY sessions come back marked **lost**. Their saved command,
   cwd, and dimensions are kept, and a **Recreate** button starts a fresh process with those settings;
   the original process and its environment are gone, and buffered output is shown only as a byte

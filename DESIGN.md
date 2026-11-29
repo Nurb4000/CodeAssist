@@ -93,7 +93,7 @@ CodeAssist/
 │   ├── create_skill.py, create_tool.py
 ├── codeassist/static/             # Web UI
 │   ├── index.html, style.css, app.js
-├── tests/                    # Python + JS tests (<!-- COUNT:tests -->1556<!-- /COUNT:tests --> via test_runner default target)
+├── tests/                    # Python + JS tests (<!-- COUNT:tests -->1566<!-- /COUNT:tests --> via test_runner default target)
 │   ├── conftest.py, test_agent.py, test_config.py, test_llm.py
 │   ├── test_session.py, test_session_manager.py, test_agents.py
 │   ├── test_routes.py, test_skills.py, test_trust_registry.py

@@ -57,7 +57,7 @@ tests/
 
 Python and frontend (Node) tests live here; the project suite runs through
 `test_runner` (default target) and currently collects
-<!-- COUNT:tests -->1556<!-- /COUNT:tests --> tests. That number is generated from a
+<!-- COUNT:tests -->1566<!-- /COUNT:tests --> tests. That number is generated from a
 saved `test_runner` summary by `scripts/update_doc_counts.py`; avoid hand-maintaining
 totals in documentation.
 

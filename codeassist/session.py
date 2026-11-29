@@ -1691,9 +1691,11 @@ class Session:
         # deletion -- popping them here stops those dicts from growing without
         # bound as sessions are created and deleted over the life of the server.
         from codeassist.agent import SESSION_TOOL_TRUST, SESSION_TRUST
+        from codeassist.cost_tracker import clear_session_cost_tracker
 
         SESSION_TRUST.pop(self.id, None)
         SESSION_TOOL_TRUST.pop(self.id, None)
+        clear_session_cost_tracker(self.id)
 
     async def _delete_messages_where(
         self, db, condition: str, params: tuple,
