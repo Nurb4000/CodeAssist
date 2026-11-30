@@ -1109,7 +1109,7 @@ function showWelcome() {
     messagesEl.innerHTML = `
         <div class="welcome">
             <h2>CodeAssist</h2>
-            <p>AI coding assistant connected to your workspace</p>
+            <p>Your AI coding assistant — send a message to get started</p>
         </div>`;
     // Same as loadMessages(): the flow was replaced wholesale.
     resetFlowSections();
