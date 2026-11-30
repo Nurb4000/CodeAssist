@@ -4,7 +4,10 @@
 
 ## Authentication
 
-If a `password` is configured in `config.toml`, the client must send it in the `Sec-WebSocket-Protocol` header:
+If a `password` is configured in the active config, the client must send it in the
+`Sec-WebSocket-Protocol` header (local installs: `[server] password` in `config.toml`;
+Docker: Admin settings or a rebuilt `config.docker.toml` — a host `config.toml` is
+overwritten at boot; see [Configuration](../configuration.md)):
 
 ```javascript
 new WebSocket(`ws://host:port/ws/${sessionId}`, [password])

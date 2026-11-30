@@ -2,7 +2,9 @@
 
 **Phase 1: Core Knowledge Base**  
 **Schema Version:** 4  
-**Status:** Design Document
+**Status:** Historical design document. The current, implemented reference is
+[`../knowledge-base.md`](../knowledge-base.md); some proposals here (e.g. `qa_pairs`)
+were never migrated into the live schema.
 
 ---
 
@@ -480,7 +482,7 @@ async def _add_v4_tables(db):
     
     # 9. Create FTS5 tables (if not exists)
     # Note: FTS5 tables are created separately via SQL due to virtual table syntax
-    # See: knowledge_search_fts.sql
+    # See: ../../sql/fts5_tables.sql
     
     await db.commit()
 ```
@@ -489,7 +491,8 @@ async def _add_v4_tables(db):
 
 **Automatic (recommended):** FTS5 tables are created automatically on server startup if they don't exist. No manual steps required.
 
-**Manual (if needed):** You can also create them manually:
+**Manual (if needed):** You can also create them manually (local installs use
+`data/codeassist.db`; Docker stores the DB in its named data volume):
 ```bash
 sqlite3 data/codeassist.db < sql/fts5_tables.sql
 ```
@@ -500,6 +503,7 @@ sqlite3 data/codeassist.db < sql/fts5_tables.sql
 
 **Optional if:** You only use SQL `LIKE` queries for searching (slower but works without FTS5).
 
+```sql
 -- Knowledge search index
 CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_search USING fts5(
     entry_id UNINDEXED,
@@ -849,6 +853,9 @@ cp data/codeassist.db.backup.v3 data/codeassist.db
 ---
 
 ## Open Questions
+
+> Historical design questions. Several were resolved during implementation; check
+> [`../knowledge-base.md`](../knowledge-base.md) for current status.
 
 1. **Summary Generation**: Should we use the current LLM client or a separate model for summaries?
 

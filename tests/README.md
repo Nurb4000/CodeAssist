@@ -1,58 +1,66 @@
 # CodeAssist Testing Setup
 
-## Quick Start
+This is the canonical guide for running the project test suite. Project steering
+in `AGENTS.md` defines how suites may be run; `CONTRIBUTING.md` points back here.
 
-### 1. Install Test Dependencies
+## 1. Install test dependencies
 
 ```bash
-cd /home/ziggy/Code-Projects/CodeAssist
+cd CodeAssist
+python -m venv .venv
 source .venv/bin/activate
-pip install pytest pytest-asyncio pytest-cov httpx
+pip install -e ".[dev]"
 ```
 
-### 2. Run All Tests
+Frontend tests also need Node and jsdom (`npm install` once — see Frontend tests).
 
-```bash
-pytest tests/ -v
+## 2. Run the project suite
+
+Call the `test_runner` tool with no arguments (its `target` defaults to `auto`).
+Do not run the suite via `pytest`, `npm test`, or any other shell command: per
+`AGENTS.md`, only `test_runner` results count as suite runs.
+
+- With a configured `[remote_test_vm]`, the workspace is synced (rsync by default)
+  and the suite runs over SSH; the result header reads
+  `**Test Results** (pytest) — remote VM (user@host)`.
+- With no host configured, or when the VM is unreachable, execution falls back to
+  `— local container` and the result includes a `Fallback reason` (unconfigured
+  host, SSH/auth/host-key failure, rsync failure, or timeout).
+- A failing remote suite is a real failure: never rerun locally to get a pass, and
+  do not pass `target: "local"` unless a local comparison was explicitly requested.
+- Report the target, and any fallback reason, with every result.
+
+Tests use a separate SQLite database (`data/codeassist_test.db`) and isolated temp
+directories. The `clean_database` fixture enforces DB isolation between tests.
+
+## 3. Targeted runs (debugging only)
+
+`test_runner` supports single files and individual tests via `test_path` (a
+workspace-relative file, directory, or pytest node id) and `extra_args` (framework
+flags such as `-k "async"` or `--cov=codeassist --cov-report=term-missing`). For
+example, as tool calls:
+
+```
+test_runner(test_path="tests/test_config.py")
+test_runner(test_path="tests/test_config.py::TestConfig::test_load_default_config")
+test_runner(extra_args="-k async")
 ```
 
-### 3. Run with Coverage
+Leave `target` at its default. A targeted run is a debugging aid, not a suite run;
+after a fix, run the full suite again through `test_runner`.
 
-```bash
-pytest tests/ -v --cov=codeassist --cov-report=term-missing
-```
-
-## Test Structure
+## Test structure
 
 ```
 tests/
-├── conftest.py                 # Shared fixtures (database cleanup, WAL/SHM, temp dirs)
-├── test_config.py              # Configuration system tests
-├── test_session.py             # Session CRUD operations
-├── test_session_manager.py     # Session fork/export/import
-├── test_agents.py              # Multi-agent permissions
-├── test_agent.py               # Agent loop tests
-├── test_llm.py                 # LLM client tests
-├── test_routes.py              # API route tests
-├── test_skills.py              # Skills discovery and execution
-├── test_trust_registry.py      # Tool approval system tests
-├── test_dynamic_tools.py       # Dynamic tool loading tests
-├── test_frontend_js.py         # Runs the tests/js suite from pytest
-├── js/                         # Frontend tests (Node test runner + jsdom)
-│   ├── harness.js              # Boots the real index.html + app.js in jsdom
-│   ├── work-block.test.js      # Work-step lifecycle during a run
-│   └── busy-indicator.test.js  # Working indicator / in-flight UI state
-├── test_tools/
-│   ├── test_git.py            # Git integration tests
-│   ├── test_fossil.py         # Fossil integration tests
-│   ├── test_apply_patch.py    # Apply patch tool tests
-│   ├── test_database.py       # Database tool tests
-│   ├── test_directory.py      # Directory tool tests
-│   ├── test_documentation.py  # Documentation tool tests
-│   ├── test_tool_manager.py   # Tool manager tests
-│   ├── test_http.py           # HTTP tool tests
-│   └── test_process.py        # Process tool tests
-└── test_integration.py         # End-to-end tests (TBD)
+├── conftest.py            # Shared fixtures (DB cleanup, temp dirs)
+├── test_*.py              # Python unit/integration modules
+├── test_frontend_js.py    # Wrapper for the frontend Node suite
+├── js/                    # Frontend tests (Node test runner + jsdom)
+│   ├── harness.js         # Boots the real index.html + app.js in jsdom
+│   ├── work-block.test.js # Work-step lifecycle during a run
+│   └── busy-indicator.test.js # Working indicator / in-flight UI state
+└── test_tools/            # Tool-specific tests
 ```
 
 Python and frontend (Node) tests live here; the project suite runs through
@@ -61,83 +69,38 @@ Python and frontend (Node) tests live here; the project suite runs through
 saved `test_runner` summary by `scripts/update_doc_counts.py`; avoid hand-maintaining
 totals in documentation.
 
-## Frontend Tests
+## Frontend tests
 
 The static frontend (`codeassist/static/app.js`) is served unbundled, so its
 behaviour is tested by booting the real `index.html` and `app.js` inside jsdom
 and driving them through a fake WebSocket. Only `fetch` and `WebSocket` are
 substituted; no app logic is re-implemented.
 
-```bash
-npm install        # once; installs jsdom (the only dependency)
-```
+Install the JS dependency once with `npm install`. The suite runs through
+`test_runner` like everything else: `tests/test_frontend_js.py` wraps
+`tests/js/`, so the Python suite covers both sides. That wrapper skips (rather
+than fails) when npm or `node_modules` is absent, keeping a bare checkout working.
 
-Run the project suite through the `test_runner` tool with its default target.
-Per project steering, do not invoke `pytest` or `npm test` directly for suite
-runs; `test_runner` reports which target produced the result and never masks a
-remote failure with a local rerun. The frontend tests are also wrapped by
-`tests/test_frontend_js.py` and **skip** (rather than fail) when npm or
-`node_modules` is absent, keeping a bare checkout working.
+## Test categories
 
-## Running Specific Tests
+- **Unit tests**: `test_config.py`, `test_session.py`, `test_skills.py`,
+  `test_agents.py`, `test_tools/test_git.py`, and the other `test_*.py` modules.
+- **Integration tests**: `test_routes.py`, `test_dynamic_tools.py`,
+  `test_remote_test_vm.py`, and related end-to-end modules (broader workflow
+  coverage in `test_integration.py` is still planned).
 
-### By File
+## Test fixtures
 
-```bash
-pytest tests/test_config.py -v
-pytest tests/test_session.py -v
-pytest tests/test_skills.py -v
-```
+Shared fixtures from `conftest.py`:
 
-### By Keyword
+- `clean_database` — autouse cleanup of `data/codeassist_test.db` and WAL/SHM sidecar files
+- `_isolate_overrides_file`, `_reset_settings_store`, `_reset_worker_registry` — autouse isolation
+- `initialized_db` — initialized database connection
+- `test_workspace` — temporary workspace directory
+- `live_client` — client with isolated overrides
+- `sample_skill_content`, `sample_session_messages` — sample data
 
-```bash
-# Run only async tests
-pytest tests/ -k "async"
-
-# Run only git tests
-pytest tests/test_tools/test_git.py -v
-
-# Run only skill tests
-pytest tests/test_skills.py -v
-```
-
-### With Coverage Report
-
-```bash
-pytest tests/ --cov=codeassist --cov-report=html
-# Opens htmlcov/index.html in browser
-```
-
-## Test Categories
-
-### Unit Tests
-- `test_config.py` - Config loading and validation
-- `test_session.py` - Database operations
-- `test_skills.py` - Skill discovery
-- `test_agents.py` - Permission system
-- `test_tools/test_git.py` - Git operations
-
-### Integration Tests (Coming Soon)
-- `test_integration.py` - Full workflow tests
-- `test_server.py` - API endpoint tests
-
-## Test Fixtures
-
-Tests use these shared fixtures from `conftest.py`:
-
-- `clean_database` - Automatically cleans DB and WAL/SHM sidecar files before each test
-- `test_workspace` - Temporary workspace directory
-- `sample_skill_content` - Sample skill markdown
-- `sample_session_messages` - Sample message data
-- `test_config` - CodeAssistConfig with test defaults
-- `sample_agent_config` - Sample agent config dict
-- `sample_agents_config` - Sample agents.json with multiple agents
-- `async_reset_pool` - Resets the aiosqlite connection pool between tests
-
-## Adding New Tests
-
-### Example: Test a New Tool
+## Adding new tests
 
 ```python
 # tests/test_tools/test_my_tool.py
@@ -149,7 +112,7 @@ class TestMyTool:
         tool = MyTool()
         schema = tool.schema()
         assert schema["name"] == "my_tool"
-    
+
     @pytest.mark.asyncio
     async def test_execute(self):
         tool = MyTool()
@@ -157,114 +120,32 @@ class TestMyTool:
         assert "success" in result.output.lower()
 ```
 
-### Example: Test a New Feature
-
-```python
-# tests/test_my_feature.py
-import pytest
-
-class TestMyFeature:
-    def test_basic_functionality(self):
-        # Your test here
-        assert True
-    
-    @pytest.mark.asyncio
-    async def test_async_operation(self):
-        # Your async test here
-        pass
-```
-
-## Continuous Integration
-
-### GitHub Actions
-
-Add `.github/workflows/tests.yml`:
-
-```yaml
-name: Tests
-on: [push, pull_request]
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v4
-        with:
-          python-version: '3.11'
-      - run: pip install -r requirements.txt pytest pytest-asyncio
-      - run: pytest tests/ -v --cov
-```
+Mark async tests with `@pytest.mark.asyncio`, then run the full suite through
+`test_runner`.
 
 ## Troubleshooting
 
-### Database Locked Error
+- **Database locked error** — clean the DB file and its WAL/SHM sidecars with
+  `rm -f data/codeassist_test.db data/codeassist_test.db-wal data/codeassist_test.db-shm`,
+  then rerun via `test_runner`.
+- **Import errors** — activate `.venv` and install `pip install -e ".[dev]"`.
+- **Async test issues** — mark the test with `@pytest.mark.asyncio`.
 
-Tests clean the database automatically, but if you see locked errors:
-
-```bash
-# Clean manually (including WAL/SHM sidecar files)
-rm -f data/codeassist.db data/codeassist.db-wal data/codeassist.db-shm
-pytest tests/ -v
-```
-
-### Import Errors
-
-Ensure you're using the virtual environment:
-
-```bash
-source .venv/bin/activate
-```
-
-### Async Test Issues
-
-Make sure tests are marked with `@pytest.mark.asyncio`:
-
-```python
-@pytest.mark.asyncio
-async def test_async_operation():
-    # Your test here
-    pass
-```
-
-## Coverage Goals
+## Coverage goals
 
 Target coverage by module:
-- **config.py**: 90%+
-- **session.py**: 95%+
-- **tools/**: 85%+
-- **skills.py**: 85%+
-- **agents.py**: 90%+
-- **session_manager.py**: 90%+
 
-## Next Steps
+- **codeassist/config.py**: 90%+
+- **codeassist/session.py**: 95%+
+- **codeassist/tools/**: 85%+
+- **codeassist/skills.py**: 85%+
+- **codeassist/agents.py**: 90%+
+- **codeassist/session_manager.py**: 90%+
 
-1. **Run existing tests** to verify setup
-2. **Add tests for new features** as you implement them
-3. **Set up CI/CD** to run tests automatically
-4. **Track coverage** and improve over time
-5. **Add integration tests** for full workflow validation
+Collect coverage by passing the flags through `test_runner`'s `extra_args`, never
+by invoking `pytest` directly.
 
-## Useful Commands
+## Next steps
 
-```bash
-# Run all tests
-pytest tests/ -v
-
-# Run with verbose output
-pytest tests/ -vv
-
-# Run only failing tests
-pytest tests/ --lf
-
-# Stop on first failure
-pytest tests/ -x
-
-# Generate coverage report
-pytest tests/ --cov=codeassist --cov-report=term-missing
-
-# Run specific test class
-pytest tests/test_config.py::TestConfig -v
-
-# Run specific test method
-pytest tests/test_config.py::TestConfig::test_load_default_config -v
-```
+1. Run the full suite via `test_runner` to verify setup.
+2. Add tests for new features and keep the suite green before opening a PR.

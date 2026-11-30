@@ -1,5 +1,10 @@
 # CodeAssist - Design Plan
 
+> **Historical design document.** It captures the original architecture and phase plan; some
+> details are intentionally out of date. For current behaviour see the
+> [feature set](../features.md), [user guide](../user-guide.md) and
+> [configuration reference](../configuration.md).
+
 A Python web app reimplementation of [opencode](https://github.com/anomalyco/opencode)'s core functionality, connecting to OpenAI-compatible endpoints (OpenAI API, llama.cpp, or any `/v1/chat/completions` server).
 
 ---
@@ -51,6 +56,9 @@ A Python web app reimplementation of [opencode](https://github.com/anomalyco/ope
 ---
 
 ## Project Structure
+
+> Snapshot from the original design phase. The current layout is summarized in
+> [CONTRIBUTING.md](../../CONTRIBUTING.md); tools now live under `codeassist/tools/`.
 
 ```
 CodeAssist/
@@ -115,6 +123,10 @@ CodeAssist/
 
 ### 1. Configuration (`config.toml`)
 
+> Local installs use `config.toml` (copied from `config.example.toml`). In Docker the
+> entrypoint overwrites it from `config.docker.toml` at every boot, so use that file,
+> env vars or Admin settings instead. See [Configuration](../configuration.md).
+
 ```toml
 [llm]
 provider = "openai"                    # "openai" or "custom"
@@ -129,14 +141,16 @@ max_tokens = 8192
 context_window = 128000
 
 [server]
-host = "0.0.0.0"
+host = "127.0.0.1"                      # Docker uses 0.0.0.0 via config.docker.toml
 port = 8090
 workspace = "."                         # Root directory for file operations
 
 [agent]
-max_iterations = 100                    # Max tool-call rounds per prompt
 name = "CodeAssist"
 ```
+
+`max_iterations` is no longer a config setting: the agent notifies the user when it
+reaches the runtime limit.
 
 ### 2. LLM Client (`llm.py`)
 
@@ -483,7 +497,7 @@ follow-up delivery. Other controls include in-session message search, a command
 palette with slash commands, configurable keybinds, context compaction,
 thinking visibility, a light/dark theme toggle, and session import. The
 effective model is shown in the sidebar footer; there is no in-app model
-selector. See `docs/user-guide.md` for the current UI walkthrough.
+selector. See [user guide](../user-guide.md) for the current UI walkthrough.
 
 ---
 
@@ -494,7 +508,7 @@ selector. See `docs/user-guide.md` for the current UI walkthrough.
 | Language | TypeScript/Bun | Python 3.11+ |
 | Framework | Effect v4 | Plain async/await |
 | LLM providers | 15+ via AI SDK | 1 via OpenAI-compatible API |
-| Protocols | MCP, LSP, ACP | MCP client, LSP client (full implementation) |
+| Protocols | MCP, LSP, ACP | MCP client, LSP client, ACP stdio adapter |
 | UI | TUI + Web + Desktop | Web only |
 | Database | SQLite + Drizzle | SQLite + aiosqlite |
 | Tools | 41+ with permissions | Registry-built tool set with trust/approval (default: <!-- COUNT:tools -->36<!-- /COUNT:tools -->); enumerate it via `GET /api/tools/list` |
@@ -509,7 +523,7 @@ selector. See `docs/user-guide.md` for the current UI walkthrough.
 | Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` (shipped: <!-- COUNT:skills -->18<!-- /COUNT:skills -->) and configured workspace directories |
 | Plugins | N/A | Python modules with hooks |
 | Cost tracking | N/A | Real-time token budget enforcement |
-| Workers | N/A | Local workstation daemon (planned) |
+| Workers | N/A | Experimental read-only workstation daemon (implemented) |
 
 ---
 
@@ -571,12 +585,16 @@ dedicated full VM over SSH (`[remote_test_vm]`), falling back to local execution
 only when the VM is unreachable. Only test execution is routed; no general remote
 tool is exposed to the model, and the model-facing tool contract stays unchanged.
 
-### Phase 5: Local Workstation Daemon (planned)
-- [ ] Worker registry on server
-- [ ] `worker.py` daemon with tool execution
-- [ ] Tool routing (worker vs local)
-- [ ] Session binding UI
-- [ ] Authentication (API key or token)
+### Phase 5: Local Workstation Daemon (implemented, experimental)
+- [x] Worker registry on server
+- [x] `worker.py` daemon (read-only: `read`, `glob`, `grep`)
+- [x] Tool routing (worker vs local)
+- [x] Session binding UI
+- [x] Authentication (separate bearer token in `[server] worker_token`)
+
+Bindings are in-memory and must be re-established after a server restart. See the
+[user guide](../user-guide.md#workstation-worker-daemon-experimental) and the
+[current worker protocol](../reference/websocket-protocol.md#worker-endpoint-read-only-first-slice).
 
 ---
 
@@ -588,11 +606,14 @@ tool is exposed to the model, and the model-facing tool contract stays unchanged
 | Phase 2 | ✅ Done | Web UI with streaming |
 | Phase 3 | ✅ Done | Polished, production-ready |
 | Phase 4 | ✅ Done | Multi-agent, MCP, LSP, plugins, custom tools |
-| Phase 5 | ~1 day | Local workstation daemon |
+| Phase 5 | ✅ Done (experimental) | Read-only local workstation daemon |
 
 ---
 
 ## Dependencies (`requirements.txt`)
+
+> Historical snapshot. The authoritative dependency lists are `pyproject.toml` and
+> `requirements.txt` at the repository root.
 
 ```
 fastapi>=0.110.0
@@ -603,7 +624,6 @@ aiosqlite>=0.20.0
 httpx>=0.27.0
 markdown>=3.6
 pygments>=2.18.0
-tOML>=0.10.2    # Only needed for Python < 3.11
 ```
 
 All dependencies are well-established, actively maintained, and have minimal transitive dependencies.
@@ -611,6 +631,13 @@ All dependencies are well-established, actively maintained, and have minimal tra
 ---
 
 ## Local Workstation Daemon (Phase 5)
+
+> **Historical proposal.** The shipped daemon is read-only (`read`, `glob`, `grep`),
+> is launched with `codeassist-worker`, authenticates with a bearer token from
+> `[server] worker_token`, and keeps bindings in memory. The sketch below describes the
+> broader original idea, not current behaviour. See the
+> [user guide](../user-guide.md#workstation-worker-daemon-experimental) and
+> [worker protocol](../reference/websocket-protocol.md#worker-endpoint-read-only-first-slice).
 
 ### Problem
 

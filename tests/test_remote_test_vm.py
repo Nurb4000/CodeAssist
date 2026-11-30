@@ -10,7 +10,7 @@ from codeassist.tools import test_runner
 
 def _config_with_host(**overrides) -> Config:
     cfg = Config()
-    cfg.remote_test_vm.host = "10.0.1.50"
+    cfg.remote_test_vm.host = "10.0.0.2"
     cfg.remote_test_vm.user = "tester"
     for key, value in overrides.items():
         setattr(cfg.remote_test_vm, key, value)
@@ -232,7 +232,7 @@ class TestRunnerDispatch:
         monkeypatch.setattr(test_runner, "live_config", lambda: _config_with_host())
 
         async def fake_remote(workspace, cmd, remote):
-            return 0, "2 passed", "remote VM (tester@10.0.1.50)"
+            return 0, "2 passed", "remote VM (tester@10.0.0.2)"
 
         async def fake_local(workspace, cmd):
             pytest.fail("local path must not run when the VM succeeds")
@@ -240,7 +240,7 @@ class TestRunnerDispatch:
         monkeypatch.setattr(test_runner, "_run_remote", fake_remote)
         monkeypatch.setattr(test_runner, "_run_local", fake_local)
         result = await tool.execute()
-        assert "remote VM (tester@10.0.1.50)" in result.output
+        assert "remote VM (tester@10.0.0.2)" in result.output
         assert "Fallback reason" not in result.output
         assert result.error is False
 

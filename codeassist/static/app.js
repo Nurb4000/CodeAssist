@@ -161,11 +161,11 @@ function computeReconnectDelay(attempt, baseMs) {
 // value the user typed once and we retry connecting with. Empty until set.
 let wsPassword = '';
 // Per-run run-state for the work-block streaming model (see
-// docs/ui-tool-grouping-plan.md). toolCallCount gives tool calls a stable fallback
+// docs/plans/ui-tool-grouping.md). toolCallCount gives tool calls a stable fallback
 // id when the backend omits one.
 let toolCallCount = 0;
 
-// Phase 2 (see docs/ui-tool-grouping-plan.md): separate "work" (tool-using steps)
+// Phase 2 (see docs/plans/ui-tool-grouping.md): separate "work" (tool-using steps)
 // from "results" (summaries). Leading prose/reasoning of a turn stream live into a
 // detached pendingUnit; the first tool_call commits it into the active work block.
 let pendingUnit = null;
