@@ -91,8 +91,10 @@ a host file.
 
 A configured password gates both HTTP Basic (page/API) and the WebSocket
 (`Sec-WebSocket-Protocol`, or a short-lived auth cookie the server sets after a
-successful HTTP login so browsers connect without a second prompt). The username
-in the browser's Basic-auth dialog is ignored — only the password matters.
+successful HTTP login so browsers connect without a second prompt). When the
+browser shows its login dialog, **you only need the password** — leave the
+username field blank. The server compares only the password and ignores the
+username entirely.
 
 **Remote test VM.** `test_runner` prefers the configured VM and falls back locally
 only when the VM is unreachable, never on a test failure:
