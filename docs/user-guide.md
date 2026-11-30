@@ -48,12 +48,43 @@ Start the server (see the README Quick Start) and open the URL it prints, e.g.
 - **Password set** (for local installs, `[server].password` in `config.toml`; in Docker, use the
   Settings UI, environment variables, or rebuild with `config.docker.toml` — see
   [Configuration](configuration.md)): the browser shows its native HTTP Basic login prompt on the
-  first request. Enter the username/password once and it is reused for the page and the underlying
-  WebSocket/API calls. WebSocket clients also send the same password in the
+  first request. Enter the password there; see [Signing in](#signing-in-when-a-password-is-set)
+  below for what happens next. WebSocket clients that do not go through the page also send the same
+  password in the
   `Sec-WebSocket-Protocol` header; see [WebSocket protocol](reference/websocket-protocol.md#authentication)
   for the wire-level details.
 
 There is no custom login page — authentication is the browser's built-in basic-auth dialog.
+
+### Signing in when a password is set
+
+A password enables **two independent checks**, which is why you may be asked for it more than once:
+
+1. **HTTP Basic (the browser's own prompt).** This authenticates the page and every API call
+   (`fetch`). The browser shows its native username/password dialog on the first request and then
+   caches the credentials for that site, so you normally enter them once per browser session.
+   - **The username is irrelevant.** The server only compares the password, so any username works —
+     including a blank one. Enter anything (for example `admin`) or leave it empty; only the password
+     matters. This is a common source of confusion and is safe to ignore.
+2. **WebSocket (`Sec-WebSocket-Protocol`).** The live chat runs over a WebSocket, which authenticates
+   separately from the page. Browsers do not attach HTTP Basic credentials to a WebSocket upgrade, so
+   the app collects the password a second time in a small inline prompt in the sidebar (near the
+   tokens/footer) and sends it as the WebSocket subprotocol.
+
+To keep browsers working without that second prompt, logging in over HTTP also sets a short-lived,
+HttpOnly **auth cookie**. The browser sends this cookie automatically on the WebSocket upgrade, so the
+server accepts the connection without the inline prompt in normal use. The sidebar prompt is only a
+**fallback** — it appears when cookies are disabled/blocked or the cookie has expired, and it stores
+the password in `localStorage` to retry the connection.
+
+Because step 1 relies on the browser's Basic-auth cache, behavior can differ between browsers and
+profiles:
+
+- **Firefox (regular and private)** normally works after the inline prompt.
+- **Chrome** sometimes does not resend cached Basic credentials, so you may see
+  `{"detail":"Authentication required"}` on connect, or a persistent "Disconnected — reconnecting…"
+  status. If that happens, clear the site's cookies/auth data (or open a fresh profile/incognito tab)
+  and log in again; the auth cookie then carries the WebSocket connection.
 
 ## The chat workspace at a glance
 

@@ -8,6 +8,7 @@ import ...`) that would 500 at request time.
 
 import queue
 import threading
+import time
 
 
 def _receive_json(ws, timeout: float = 10.0):
@@ -115,7 +116,11 @@ def test_auth_middleware_and_health(live_client):
         assert "model" in body and "workspace" in body
 
         # The /ws/ prefix must NOT be blanket-exempt: an HTTP request under it
-        # is still subject to auth (401), not passed through to routing.
+        # is still subject to auth (401), not passed through to routing. Clear
+        # the cookie jar first -- the authenticated requests above set a
+        # codeassist_auth cookie that would otherwise satisfy this request and
+        # route it to a 404 instead of exercising the unauthenticated path.
+        live_client.cookies.clear()
         assert live_client.get("/ws/nonexistent").status_code == 401
     finally:
         cfg.server.password = ""
@@ -195,6 +200,74 @@ def test_websocket_auth_fails_closed_on_non_ascii_password(live_client):
         assert len(server._active_websockets) == before
     finally:
         cfg.server.password = old
+
+
+def test_auth_cookie_helpers_roundtrip_and_expire():
+    """The auth-cookie helpers sign on the password and expire on time: a value
+    made for one password is rejected for another, and an expired value fails."""
+    from codeassist import server
+
+    good = server._make_auth_cookie("s3cret")
+    assert server._auth_cookie_ok(good, "s3cret")
+    assert not server._auth_cookie_ok(good, "other")
+    assert not server._auth_cookie_ok("not-a-cookie", "s3cret")
+    # A value whose expiry is in the past must be rejected.
+    expired = f"{int(time.time() * 1000) - 100000}.{good.split('.', 1)[1]}"
+    assert not server._auth_cookie_ok(expired, "s3cret")
+
+
+def test_http_auth_cookie_is_set_and_accepted(live_client):
+    """After a successful HTTP Basic login the server sets a short-lived auth
+    cookie, and that cookie alone authenticates later requests -- so a browser
+    does not need to resend Basic credentials (and can drive its WebSocket
+    upgrade without a second prompt)."""
+    import base64
+
+    from codeassist import server
+
+    cfg = server.get_config()
+    cfg.server.password = "s3cret"
+    try:
+        hdr = {"Authorization": f"Basic {base64.b64encode(b':s3cret').decode()}"}
+        # The authenticated response carries the cookie.
+        r = live_client.get("/api/config", headers=hdr)
+        assert r.status_code == 200
+        assert "codeassist_auth" in r.cookies
+
+        # The cookie alone (no Basic header) authenticates.
+        cookie_val = r.cookies["codeassist_auth"]
+        assert live_client.get("/api/config", cookies={"codeassist_auth": cookie_val}).status_code == 200
+
+        # A tampered signature is rejected.
+        bad = f"{cookie_val.split('.', 1)[0]}.deadbeef"
+        assert live_client.get("/api/config", cookies={"codeassist_auth": bad}).status_code == 401
+    finally:
+        cfg.server.password = ""
+
+
+def test_websocket_auth_cookie_is_accepted(live_client):
+    """A WebSocket authenticated via the auth cookie (the browser path) is
+    registered for broadcasting, exactly like one using the subprotocol."""
+    import base64
+    import uuid
+
+    from codeassist import server
+
+    cfg = server.get_config()
+    before = len(server._active_websockets)
+    cfg.server.password = "s3cret"
+    try:
+        hdr = {"Authorization": f"Basic {base64.b64encode(b':s3cret').decode()}"}
+        cookie_val = live_client.get("/api/config", headers=hdr).cookies["codeassist_auth"]
+        sid = f"cookie-{uuid.uuid4()}"
+        with live_client.websocket_connect(
+            f"/ws/{sid}", cookies={"codeassist_auth": cookie_val}
+        ) as ws:
+            # No 4001 close; the socket is registered and broadcast-ready.
+            time.sleep(0.2)
+            assert len(server._active_websockets) == before + 1
+    finally:
+        cfg.server.password = ""
 
 
 def test_model_status_endpoint_works(live_client, monkeypatch):

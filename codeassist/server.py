@@ -1,12 +1,14 @@
 import asyncio
 import base64
 import contextvars
+import hashlib
 import hmac
 import json
 import logging
 import logging.config
 import mimetypes
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -646,6 +648,49 @@ def _basic_auth_ok(request, password: str) -> bool:
         return False
 
 
+# Name of the short-lived auth cookie set after a successful HTTP Basic login.
+# A same-origin browser can authenticate its WebSocket handshake with this cookie
+# instead of a second password prompt: browsers do not attach HTTP Basic
+# credentials to the WS upgrade, so the app otherwise has to ask again and send
+# the password as the Sec-WebSocket-Protocol subprotocol. Programmatic clients
+# keep using that subprotocol; the cookie is only a convenience for browsers.
+# The value is "{expiry_ms}.{hmac}" so it cannot be forged and it expires.
+_AUTH_COOKIE_NAME = "codeassist_auth"
+_AUTH_COOKIE_MAX_AGE_S = 900  # 15 minutes
+
+
+def _make_auth_cookie(password: str) -> str:
+    """Return a signed, expiring cookie value for an authenticated browser."""
+    expiry_ms = int(time.time() * 1000) + _AUTH_COOKIE_MAX_AGE_S * 1000
+    sig = hmac.new(
+        password.encode("utf-8"), str(expiry_ms).encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return f"{expiry_ms}.{sig}"
+
+
+def _auth_cookie_ok(cookie: str, password: str) -> bool:
+    """Return True if the cookie carries a valid, unexpired signature.
+
+    The signature is keyed on the server password, so changing the password
+    invalidates every issued cookie. Expired cookies are rejected before the
+    (constant-time) comparison to avoid timing leaks on stale values.
+    """
+    try:
+        expiry_str, sig = cookie.split(".", 1)
+        expiry_ms = int(expiry_str)
+    except (ValueError, AttributeError):
+        return False
+    if int(time.time() * 1000) > expiry_ms:
+        return False
+    expected = hmac.new(
+        password.encode("utf-8"), expiry_str.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    try:
+        return hmac.compare_digest(expected, sig)
+    except TypeError:
+        return False
+
+
 @app.middleware("http")
 async def auth_middleware(request, call_next):
     # Paths exempt from HTTP Basic Auth.
@@ -664,8 +709,26 @@ async def auth_middleware(request, call_next):
     if not password:
         return await call_next(request)
 
-    if _basic_auth_ok(request, password):
-        return await call_next(request)
+    basic_ok = _basic_auth_ok(request, password)
+    cookie = request.cookies.get(_AUTH_COOKIE_NAME)
+    cookie_ok = bool(cookie) and _auth_cookie_ok(cookie, password)
+
+    if basic_ok or cookie_ok:
+        response = await call_next(request)
+        # Bootstrap/refresh the auth cookie on every authenticated response so
+        # later same-origin requests -- including the WebSocket upgrade -- are
+        # accepted without a second prompt. Sliding expiry keeps an active
+        # session logged in; the value expires on its own otherwise.
+        response.set_cookie(
+            _AUTH_COOKIE_NAME,
+            _make_auth_cookie(password),
+            max_age=_AUTH_COOKIE_MAX_AGE_S,
+            path="/",
+            httponly=True,
+            samesite="Strict",
+            secure=request.url.scheme == "https",
+        )
+        return response
 
     return JSONResponse(
         status_code=401,
@@ -1003,8 +1066,16 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         except TypeError:
             authenticated = False
         if not authenticated:
-            await websocket.close(code=4001, reason="Authentication required")
-            return
+            # A same-origin browser that logged in over HTTP Basic carries the
+            # short-lived auth cookie on the upgrade (browsers do not forward
+            # Basic credentials here), so accept it as an alternative to the
+            # subprotocol. Programmatic clients still use the subprotocol.
+            cookie = websocket.cookies.get(_AUTH_COOKIE_NAME)
+            if cookie and _auth_cookie_ok(cookie, password):
+                authenticated = True
+            if not authenticated:
+                await websocket.close(code=4001, reason="Authentication required")
+                return
 
     register_websocket(websocket, session_id)
 
