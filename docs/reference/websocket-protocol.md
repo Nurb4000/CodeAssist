@@ -4,7 +4,10 @@
 
 ## Authentication
 
-If a `password` is configured in the active config, the client must send it in the
+If a `password` is configured in the active config, the connection must authenticate before any
+frame is exchanged. There are two accepted methods:
+
+**1. Subprotocol (programmatic clients).** Send the password as the single value of the
 `Sec-WebSocket-Protocol` header (local installs: `[server] password` in `config.toml`;
 Docker: Admin settings or a rebuilt `config.docker.toml` — a host `config.toml` is
 overwritten at boot; see [Configuration](../configuration.md)):
@@ -13,7 +16,13 @@ overwritten at boot; see [Configuration](../configuration.md)):
 new WebSocket(`ws://host:port/ws/${sessionId}`, [password])
 ```
 
-The password is NEVER accepted via query parameters (security best practice).
+**2. Auth cookie (same-origin browser clients).** A browser that logged in over HTTP Basic receives
+a short-lived, HttpOnly `codeassist_auth` cookie. The browser sends it automatically on the
+WebSocket upgrade, so the server accepts the connection without a subprotocol — this is how the web
+UI connects without a second password prompt.
+
+The password is NEVER accepted via query parameters (security best practice). A missing, blank, or
+wrong authentication closes the socket with code **4001**.
 
 ## Protocol version
 

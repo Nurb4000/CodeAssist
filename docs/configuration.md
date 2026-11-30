@@ -89,6 +89,11 @@ separately if using the read-only worker endpoint). Never commit a real password
 `env:VAR` is supported for secret values. In Docker, set it in Admin rather than in
 a host file.
 
+A configured password gates both HTTP Basic (page/API) and the WebSocket
+(`Sec-WebSocket-Protocol`, or a short-lived auth cookie the server sets after a
+successful HTTP login so browsers connect without a second prompt). The username
+in the browser's Basic-auth dialog is ignored — only the password matters.
+
 **Remote test VM.** `test_runner` prefers the configured VM and falls back locally
 only when the VM is unreachable, never on a test failure:
 
