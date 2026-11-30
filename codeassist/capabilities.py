@@ -63,7 +63,7 @@ def _backend_hostname(base_url: str) -> str:
     if not raw:
         return ""
     if "//" not in raw:
-        # Accept scheme-less forms ("10.0.1.27:8080/v1") as well as full URLs.
+        # Accept scheme-less forms ("10.0.0.1:8080/v1") as well as full URLs.
         raw = "//" + raw
     try:
         return (urlsplit(raw).hostname or "").lower()

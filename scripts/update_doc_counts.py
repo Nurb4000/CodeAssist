@@ -25,7 +25,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TARGETS = (
     REPO_ROOT / "README.md",
-    REPO_ROOT / "DESIGN.md",
+    REPO_ROOT / "docs" / "features.md",
+    REPO_ROOT / "docs" / "architecture" / "design.md",
     REPO_ROOT / "tests" / "README.md",
 )
 COUNT_KEYS = frozenset({"tools", "skills", "tests"})

@@ -1,0 +1,136 @@
+# Configuration
+
+This is the authoritative guide to CodeAssist configuration. The short version:
+**local installs edit `config.toml`; Docker edits `config.docker.toml` (or uses UI/env),
+because the container overwrites `config.toml` at every boot.**
+
+## Which file actually wins
+
+| Setting source | Local install | Docker (`docker compose`) | Durable? |
+|---|---|---|---|
+| Admin **Settings UI** (DB-backed) | yes | yes — the recommended way to change runtime settings | yes, in the data volume |
+| `CODEASSIST_*` / `REMOTE_TEST_VM_*` env | yes | yes (Compose maps host `REMOTE_TEST_VM_*` to container `CODEASSIST_REMOTE_TEST_VM_*`) | per launch / Compose file |
+| `config.overrides.toml` | yes — written by the Settings API | best-effort mirror only | not across Docker recreate (lives in the image filesystem) |
+| `config.toml` | **base file** (gitignored; copy of `config.example.toml`) | overwritten at boot — editing it does nothing | no |
+| `config.docker.toml` | not used | **authoritative base**, baked into the image and copied over `/app/config.toml` by `docker-entrypoint.sh:15-17` | only via image rebuild |
+
+`docker-compose.yml:17-21` intentionally does not bind-mount a host `config.toml`; the
+container gets config from the baked-in Docker file, environment variables, and UI
+settings persisted in `/app/data` (a named volume). See the note in the
+[Docker quick start](../README.md#with-docker-recommended).
+
+Precedence, highest first: live UI/DB settings → environment variables →
+`config.overrides.toml` → base TOML → built-in defaults in `codeassist/config.py`.
+Empty `REMOTE_TEST_VM_*` values are deliberately ignored so one style does not wipe
+the other.
+
+## Quick setup
+
+Local (conda / venv / `python -m codeassist`):
+
+```bash
+cp config.example.toml config.toml   # inspect the template for every section
+# edit config.toml, or set the LLM identity afterwards in Admin > Settings > LLM
+codeassist --workspace /path/to/your/project
+```
+
+Docker:
+
+```bash
+# No host config.toml is mounted. Set the LLM in Admin > Settings > LLM after
+# first boot; use SERVER_PORT / REMOTE_TEST_VM_* for launch-time overrides.
+HOST_PORT=8090 SERVER_PORT=8090 WORKSPACE=~/Projects/myapp docker compose up --build
+```
+
+To change a Docker **default** in TOML, edit `config.docker.toml` and rebuild the
+image (`docker compose up --build`). Changing it in a running container, or editing
+a host `config.toml`, is reverted on the next boot.
+
+## Section reference
+
+`config.example.toml` is the exhaustive local template; `config.docker.toml` is the
+shorter Docker base with Docker-specific comments. Values below are the effective
+defaults unless a template changes them.
+
+| Section | Key options | Notes |
+|---|---|---|
+| `[llm]` | `provider` (`openai`, also for OpenAI-compatible backends), `model`, `api_key`, `base_url`, `vision`, `timeout` (900 s), `parameters.temperature/max_tokens/context_window` | `model` is blank by default and normally set in Settings > LLM. `api_key = "env:VAR"` reads from the environment. Keys entered in Admin are stored in the DB, not in TOML. |
+| `[llm] embedding_model` | optional embedding model (e.g. `text-embedding-3-small`) | Enables semantic KB search; commented out in the template. See [Knowledge Base](knowledge-base.md). |
+| `[server]` | `host`, `port` (8090), `workspace`, `password`, `worker_token` | Local template: `127.0.0.1`, workspace `.`. Docker: `0.0.0.0`, `/workspace`, and the entrypoint binds `0.0.0.0:$PORT`. Set a password before exposing the port (see [Securing the server](../README.md#securing-the-server)). `worker_token` is separate from the server password. |
+| `[agent]` | `name`, `default_agent`, `auto_create_skills`, `auto_create_tools`, `max_auto_creations`, `min_confidence` | Auto-creation is off by default; the confidence threshold only applies after opt-in. |
+| `[tools]` | `shell_timeout`, output caps, `websearch_engine` (`duckduckgo` or `generic`), `tool_output_max_tokens` | Engine can be changed in TOML or Admin. |
+| `[remote_test_vm]` | `enabled`, `host`, `user`, `port`, `remote_dir`, `key_path`, `known_hosts`, `sync`, timeouts, `fallback_to_local`, `strict_host_key_checking`, `remote_env` | Blank `host` = local fallback. `~` in `remote_dir` expands on the VM. See [Remote test VM](../README.md#remote-test-vm-ssh) and the [testing guide](../tests/README.md). |
+| `[compaction]` | `enabled`, `mode` (`llm` / `text`), `threshold_pct` (85), `keep_recent`, `tail_turns`, `preserve_recent_tokens`, `tool_result_max_tokens`, optional `model` | Per-request context management; distinct from the session budget below. |
+| `[cost]` | `enabled`, `max_tokens_per_session` (0 = unlimited), `warning_threshold_pct` (80), `hard_limit` | Supported in code and editable in Admin; not present in the local template. See the `[cost]` notes in [Section reference](#section-reference). |
+| `[browser]` | `enabled`, `headless`, `engine`, `allow_local`, `allow_public`, `allowed_origins`, `allowed_private_hosts`, timeouts, page/viewport limits | Docker adds `host.docker.internal` to `allowed_private_hosts`; public URLs are off by default. Needs Playwright + a browser engine. |
+| `[musicgen]` | `host` (`localhost`), `port` (3000), `timeout_seconds` (900 locally; 9000 in the Docker base) | External ACE-Step synthesis server; runtime tool arguments override these values. In Docker set it in Settings > Tools or rebuild with `config.docker.toml`. |
+| `[automations]` | `enabled` (false), `allow_shell`, `tick_seconds`, `timeout_seconds` | Unattended jobs; shell actions are separately gated. See [Automations](user-guide.md#automations). |
+| `[permissions]` | `trust_all` (`ask` / `session` / `always`) | Normally managed in Settings > Permissions; TOML is the file fallback. |
+| `[mcp]`, `[lsp]`, `[plugins]`, `[skills]`, `[git]` | `enabled`, server/directory definitions | Optional integrations. Custom skills live in `runtime/skills/`; plugins are trust-checked. |
+| `[snapshot]`, `[tool_output]`, `[instructions]` | snapshot retention, oversized-output handling, extra instruction paths | Operational tuning; defaults are in the templates. |
+
+## Common tasks
+
+**LLM provider.** Set `provider`, `base_url` and (for a host install) `model` /
+`api_key` in `config.toml`, or use Admin > Settings > LLM. In Docker, use the UI:
+the file is overwritten at boot. For a local OpenAI-compatible server, a typical
+host config is:
+
+```toml
+[llm]
+provider = "openai"
+model = "local-model"
+api_key = "none"                    # llama.cpp does not check it
+base_url = "http://localhost:8080/v1"
+```
+
+**Server password.** Put `password = "..."` under `[server]` (and `worker_token`
+separately if using the read-only worker endpoint). Never commit a real password;
+`env:VAR` is supported for secret values. In Docker, set it in Admin rather than in
+a host file.
+
+**Remote test VM.** `test_runner` prefers the configured VM and falls back locally
+only when the VM is unreachable, never on a test failure:
+
+```toml
+[remote_test_vm]
+enabled = true
+host = "vm.example.test"            # blank = local-only
+user = "tester"
+remote_dir = "~/codeassist-tests"   # expands on the VM, not locally
+key_path = "/auth/ssh/id_ed25519"   # container-side path in Docker
+known_hosts = "/auth/ssh/known_hosts"
+```
+
+In Docker, put this table in `config.docker.toml` (then rebuild), use
+`Settings > Remote Test VM`, or pass `REMOTE_TEST_VM_*` env vars. SSH keys live on
+the host under `<AUTH_DIR>/ssh`, mounted at `/auth/ssh`; make the private key
+mode `0600`. Host `.env` names are `REMOTE_TEST_VM_*`; inside the container they
+are `CODEASSIST_REMOTE_TEST_VM_*`. Compose forwards most of them, but
+`remote_env` has no Compose bridge — set that one in TOML/UI.
+
+**Web search / browser access.** `websearch_engine = "generic"` in `[tools]` falls
+back to HTML scraping. For the browser tool, loopback dev servers are allowed by
+default; add a specific hostname to `[browser] allowed_private_hosts` (Docker
+already allows `host.docker.internal`) and leave `allow_public = false` unless you
+deliberately want public URLs.
+
+**Ports and paths (Docker).** `HOST_PORT` is the host mapping, `SERVER_PORT` is the
+container port and overrides `[server].port` in the entrypoint; keep them equal so
+the healthcheck targets the listening port. `WORKSPACE` is the host directory
+mounted at `/workspace`, `DATA_VOLUME` names the persistent data volume, and
+`AUTH_DIR` is the host auth directory mounted at `/auth`. See `.env.example`.
+
+## Secrets and safety
+
+- `config.toml`, `config.overrides.toml` and `.env` are gitignored — keep them that way.
+- Prefer Admin-managed provider profiles and `env:VAR` markers over literal keys in TOML.
+- `strict_host_key_checking = false` is for disposable labs only.
+- Changing a TOML value in Docker means rebuilding the image; changing a UI setting takes effect live.
+
+## Related docs
+
+- [Feature set](features.md) — what CodeAssist can do
+- [User guide](user-guide.md) — day-to-day UI walkthrough
+- [Knowledge Base](knowledge-base.md) — persistence, search and APIs
+- [Architecture notes](architecture/design.md) and [testing guide](../tests/README.md)

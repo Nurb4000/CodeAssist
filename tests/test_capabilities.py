@@ -388,7 +388,7 @@ class TestIsExternalBackend:
         "http://127.0.0.1:8000/v1",
         "http://[::1]:8080/v1",
         "http://0.0.0.0:1234/v1",
-        "http://10.0.1.27:8080/v1",          # RFC1918
+        "http://10.0.0.1:8080/v1",          # RFC1918
         "http://192.168.1.50:8000/v1",       # RFC1918
         "http://172.17.0.2:8000/v1",         # RFC1918 (docker bridge)
         "http://169.254.10.5:8000/v1",       # link-local
@@ -396,7 +396,7 @@ class TestIsExternalBackend:
         "http://ollama.internal:11434/v1",
         "http://nas.local:1234/v1",
         "http://box.lan:8080/v1",
-        "10.0.1.27:8080/v1",                 # scheme-less
+        "10.0.0.1:8080/v1",                 # scheme-less
     ])
     def test_local_backends_are_not_external(self, base):
         assert is_external_backend(base) is False
@@ -409,7 +409,7 @@ class TestIsExternalBackend:
 
     def test_private_ip_with_public_suffix_is_external(self):
         """A hostname that merely looks private is not a private address."""
-        assert is_external_backend("https://10.0.1.27.example.com/v1") is True
+        assert is_external_backend("https://10.0.0.1.example.com/v1") is True
 
     def test_non_string_is_treated_as_unconfigured(self):
         """The agent calls this per-stream; a bad config value must not raise."""
@@ -439,7 +439,7 @@ async def test_hosted_backend_does_not_override_configured_context_window(monkey
 @pytest.mark.asyncio
 async def test_local_backend_still_prefers_detected_context_window(monkeypatch):
     """The local path must keep preferring the probe (1M-context llama.cpp)."""
-    cfg = _cfg(base_url="http://10.0.1.27:8080/v1", context_window=128000)
+    cfg = _cfg(base_url="http://10.0.0.1:8080/v1", context_window=128000)
 
     async def _probe(cfg):
         return {**_default_info(), "model": "ornith", "context_window": 1048576,

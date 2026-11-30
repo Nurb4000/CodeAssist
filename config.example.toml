@@ -1,3 +1,7 @@
+# Local-install template. Copy to config.toml for a host install. In Docker the
+# entrypoint overwrites config.toml from config.docker.toml at boot, so use that
+# file (or Settings/env) there instead.
+
 [llm]
 # "openai" = OpenAI-compatible API format (works for OpenAI, llama.cpp, vLLM, etc.)
 provider = "openai"
@@ -102,7 +106,7 @@ tool_output_max_tokens = 4000
 # this TOML file remains the default source of truth.
 [remote_test_vm]
 enabled = true
-host = ""                       # "10.0.1.50" or a resolvable VM name
+host = ""                       # e.g. "vm.example.test" or a resolvable VM name
 port = 22
 user = ""                       # e.g. "tester"
 remote_dir = "~/codeassist-tests" # remote user's home on the VM (expanded there); avoid /tmp scratch space
@@ -259,8 +263,8 @@ trust_all = "ask"
 
 [musicgen]
 # External ACE-Step synthesis server (musicgen) used by the musicgen tool.
-# Set host to the remote device's LAN IP in practice; defaults target localhost.
-# host = "10.0.1.27"
+# Set host to your synthesis server's hostname in practice; defaults target localhost.
+# host = "musicgen.example.test"
 # port = 3000
 # timeout_seconds = 900
 

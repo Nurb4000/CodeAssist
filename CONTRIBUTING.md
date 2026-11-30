@@ -22,27 +22,20 @@ Thank you for your interest in contributing to CodeAssist! This guide covers how
    pip install -e ".[dev]"
    ```
 
-4. **Copy and configure:**
+4. **Copy and configure (local installs):**
    ```bash
    cp config.example.toml config.toml
    # Edit config.toml with your LLM API key or endpoint
    ```
+   In Docker the entrypoint overwrites `config.toml` from `config.docker.toml` at
+   boot; use the Settings UI, environment variables, or a rebuild instead (see
+   `docs/configuration.md`).
 
 ## Project Structure
 
-```
-codeassist/          # Core application package
-├── agent.py         # Agent loop (prompt → tool calls → execute)
-├── server.py        # FastAPI app, WebSocket endpoint
-├── llm.py           # OpenAI-compatible streaming client
-├── config.py        # TOML configuration loading
-├── session.py       # SQLite persistence layer
-├── routes/          # REST API endpoints
-tools/               # Tool implementations (read, write, edit, shell, etc.)
-tests/               # Test suite
-codeassist/skills/  # Built-in skill definitions
-codeassist/static/   # Web UI assets
-```
+The application package is `codeassist/`; tool implementations live in
+`codeassist/tools/`, not a root-level `tools/`. For the full tree see `README.md`
+and `docs/architecture/design.md`.
 
 ## Running the Server
 
@@ -79,25 +72,16 @@ GitHub CLI/git credentials are kept outside the image in a per-developer host di
 
 ## Running Tests
 
-```bash
-# Run all tests
-./run_tests.sh
-
-# Or with pytest directly
-pytest tests/ -v
-
-# Run with coverage
-pytest tests/ --cov=codeassist --cov=tools --cov-report=term-missing
-```
-
-Tests use a separate SQLite database (`data/codeassist_test.db`) and isolated temp directories. The `clean_database` fixture ensures DB isolation between tests.
+`tests/README.md` is the canonical test guide. Run the project suite only through
+`test_runner` with its default target, as required by `AGENTS.md`, and report the
+target in the result. Do not invoke `pytest` or `npm test` directly for suite runs.
 
 ## Adding a New Tool
 
-1. Create a new file in `tools/` (e.g., `tools/my_tool.py`).
-2. Subclass `Tool` from `tools/__init__.py`:
+1. Create a new file in `codeassist/tools/` (e.g., `codeassist/tools/my_tool.py`).
+2. Subclass `Tool` from `codeassist/tools/__init__.py`:
    ```python
-   from tools import Tool, ToolResult
+   from codeassist.tools import Tool, ToolResult
    
    class MyTool(Tool):
        name = "my_tool"
@@ -116,7 +100,7 @@ Tests use a separate SQLite database (`data/codeassist_test.db`) and isolated te
            # Your implementation
            return ToolResult(output=f"Processed: {input}")
    ```
-3. Register it in `tools/__init__.py`'s `create_registry()` function.
+3. Register it in `codeassist/tools/__init__.py`'s `create_registry()` function.
 4. Add tests in `tests/test_tools/`.
 
 ## Adding a New Skill
@@ -148,7 +132,7 @@ Tests use a separate SQLite database (`data/codeassist_test.db`) and isolated te
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/my-feature`)
 3. Make your changes with tests
-4. Run the test suite (`pytest tests/ -v`)
+4. Run the suite via `test_runner` (default target), as described in `tests/README.md`
 5. Commit with clear, descriptive messages
 6. Push and open a Pull Request
 
@@ -163,11 +147,11 @@ When reporting issues, please include:
 
 ## Architecture Notes
 
-- **Agent Loop** (`agent.py`): Core iteration loop that streams LLM responses, handles tool calls, manages confirmations, and enforces context limits via two-level compaction.
-- **Tool Registry** (`tools/__init__.py`): Maps tool names to instances, validates arguments against JSON Schema, executes tools in parallel via `asyncio.gather()`.
-- **Session Persistence** (`session.py`): SQLite with aiosqlite, connection pooling, WAL mode, and schema migrations.
-- **WebSocket Protocol** (`server.py:websocket_endpoint`): Single WS endpoint streams events (`text_delta`, `tool_call`, `tool_result`, etc.) for real-time chat.
-- **Trust Registry** (`trust_registry.py`): SHA-256 hash-based integrity checking for dynamically loaded custom tools and plugins.
+- **Agent Loop** (`codeassist/agent.py`): Core iteration loop that streams LLM responses, handles tool calls, manages confirmations, and enforces context limits via two-level compaction.
+- **Tool Registry** (`codeassist/tools/__init__.py`): Maps tool names to instances, validates arguments against JSON Schema, executes tools in parallel via `asyncio.gather()`.
+- **Session Persistence** (`codeassist/session.py`): SQLite with aiosqlite, connection pooling, WAL mode, and schema migrations.
+- **WebSocket Protocol** (`codeassist/server.py:websocket_endpoint`): Single WS endpoint streams events (`text_delta`, `tool_call`, `tool_result`, etc.) for real-time chat.
+- **Trust Registry** (`codeassist/trust_registry.py`): SHA-256 hash-based integrity checking for dynamically loaded custom tools and plugins.
 
 ## Questions?
 

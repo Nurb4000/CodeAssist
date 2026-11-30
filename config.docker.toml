@@ -1,5 +1,7 @@
-# Docker-specific config — copy this to config.toml to get started:
-#   cp config.docker.toml config.toml
+# Docker-specific config. This is the authoritative base file in Docker: the
+# entrypoint copies it over /app/config.toml on every boot and Compose does not
+# mount a host config.toml. Change it via Settings/env, or rebuild the image to
+# change these defaults. For local installs, use config.example.toml instead.
 
 [llm]
 # Provider is a required enum; "openai" also works for OpenAI-compatible
@@ -100,8 +102,9 @@ trust_all = "ask"
 # NOTE: in Docker, config.toml is overwritten at boot by this baked-in file
 # (see docker-entrypoint.sh), so the [musicgen] section must live here — or be
 # set via Settings > Tools in the admin UI. Changing this file requires a
-# rebuild (the image COPYs it in at build time).
-host = "10.0.1.27"
+# rebuild (the image COPYs it in at build time). Keep the default local; point
+# it at your own synthesis server via Settings > Tools, not a baked-in address.
+host = "localhost"
 port = 3000
 timeout_seconds = 9000
 

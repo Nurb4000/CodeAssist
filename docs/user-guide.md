@@ -4,9 +4,9 @@ A point-of-use walkthrough of the CodeAssist web interfaces — the chat workspa
 Settings page, the Knowledge Base dashboard, and the Tool Manager. This is **how to use** the app
 day to day.
 
-For setup, configuration, and exhaustive reference tables (the full built-in tool list, agent
-permission matrix, and skill slash-commands), see the top-level [`README.md`](../README.md). That
-document is the overview; this guide is the walkthrough.
+For a short product overview and doc map, see the top-level [`README.md`](../README.md). For the
+curated capability list, see [Features](features.md). For authoritative configuration keys,
+defaults, and Docker precedence, see [Configuration](configuration.md).
 
 ---
 
@@ -18,27 +18,24 @@ document is the overview; this guide is the walkthrough.
 4. [Switching agents (the mode selector)](#switching-agents-the-mode-selector)
 5. [Sending messages and attaching files](#sending-messages-and-attaching-files)
 6. [What happens during a turn](#what-happens-during-a-turn)
-7. [Thinking blocks (reasoning models)](#thinking-blocks-reasoning-models)
-8. [Context checkpoints and resuming](#context-checkpoints-and-resuming)
-9. [Footer telemetry: model, context, tokens](#footer-telemetry-model-context-tokens)
-10. [Import and export sessions](#import-and-export-sessions)
-11. [Admin & Settings page](#admin--settings-page)
-12. [Knowledge Base GUI](#knowledge-base-gui)
-13. [Tool Manager](#tool-manager)
-14. [Skills in chat](#skills-in-chat)
-15. [Keyboard shortcuts & small behaviors](#keyboard-shortcuts--small-behaviors)
-16. [Restart and recovery](#restart-and-recovery)
+7. [Staged revert, redo, and per-message diff](#staged-revert-redo-and-per-message-diff)
+8. [Thinking blocks (reasoning models)](#thinking-blocks-reasoning-models)
+9. [Context checkpoints and resuming](#context-checkpoints-and-resuming)
+10. [Footer telemetry: model, context, tokens](#footer-telemetry-model-context-tokens)
+11. [Import and export sessions](#import-and-export-sessions)
+12. [Admin & Settings page](#admin-settings-page)
+13. [Knowledge Base GUI](#knowledge-base-gui)
+14. [Tool Manager](#tool-manager)
+15. [Skills in chat](#skills-in-chat)
+16. [Code Mode (`execute`)](#code-mode-execute)
+17. [Worktrees and persistent PTY (agent tools)](#worktrees-and-persistent-pty-agent-tools)
+18. [Workstation worker daemon (experimental)](#workstation-worker-daemon-experimental)
+19. [Headless CLI and ACP](#headless-cli-and-acp)
+20. [Searching messages](#searching-messages)
+21. [Keyboard shortcuts & small behaviors](#keyboard-shortcuts-small-behaviors)
+22. [Restart and recovery](#restart-and-recovery)
 
 ---
-
-## Headless CLI and ACP
-
-CodeAssist also supports non-web entrypoints (Phase D2, Python-only):
-
-- `codeassist run "..."` runs a single prompt headlessly using the same agent/session/tool stack. Use `--continue` or `--session <id>` to continue a session, `--format text|final|json` for output, and pipe stdin when no message argument is provided.
-- `codeassist acp` starts an ACP stdio adapter (JSON-RPC 2.0 ndjson on stdin/stdout). It supports `initialize`, `session/new`, `session/load`, `session/list`, `session/prompt`, and `session/cancel`, streaming `session/update` notifications for text, reasoning, and tool calls.
-
-Both commands accept `--workspace`, `--config`, and LLM/server config overrides from the normal config path.
 
 ## First run and signing in
 
@@ -48,9 +45,13 @@ Start the server (see the README Quick Start) and open the URL it prints, e.g.
 - **No password set** (the default): the page loads directly. Anyone who can reach the port can
   use the app, so set a password before exposing it beyond `localhost` — see "Securing the server"
   in the README.
-- **Password set** (`[server] password` in `config.toml`): the browser shows its native HTTP Basic
-  login prompt on first request. Enter the username/password once and it is reused for the page and
-  the underlying WebSocket/API calls.
+- **Password set** (for local installs, `[server].password` in `config.toml`; in Docker, use the
+  Settings UI, environment variables, or rebuild with `config.docker.toml` — see
+  [Configuration](configuration.md)): the browser shows its native HTTP Basic login prompt on the
+  first request. Enter the username/password once and it is reused for the page and the underlying
+  WebSocket/API calls. WebSocket clients also send the same password in the
+  `Sec-WebSocket-Protocol` header; see [WebSocket protocol](reference/websocket-protocol.md#authentication)
+  for the wire-level details.
 
 There is no custom login page — authentication is the browser's built-in basic-auth dialog.
 
@@ -123,7 +124,7 @@ agent and its short label. Click it to open a dropdown listing every available a
 - The **Compaction** agent (used internally for context summarization) is hidden from the list.
 - Your choice is **per session** and persists across reloads and reconnects.
 
-Agents are configured in the Admin page (see [Admin & Settings page](#admin--settings-page)); custom
+Agents are configured in the Admin page (see [Admin & Settings page](#admin-settings-page)); custom
 agents you create there appear in this dropdown alongside the built-in ones. See the README's
 "Agent Types" section for what each built-in agent does and which tools it may use.
 
@@ -141,10 +142,11 @@ Click the **attach** (paperclip) button to add files to your next message. Attac
 chips/thumbnails above the input bar; click the `×` on any of them to remove it before sending.
 
 - **Images** (PNG, JPEG, WebP, GIF) are sent to the model as vision input — but **only if the
-  active model is vision-capable**. Vision capability is auto-detected from the backend (`/v1/models`)
-  or taken from the `[llm] vision` setting in `config.toml`. If the model does not support images,
-  attaching one shows a clear "this model doesn't support images" message; you can still attach text
-  files.
+  active model is vision-capable**. Vision capability is auto-detected from the backend (`/v1/models`),
+  or taken from the `[llm].vision` setting for local installs in `config.toml` (in Docker, use
+  Settings UI/env or rebuild with `config.docker.toml`; see [Configuration](configuration.md)). If
+  the model does not support images, attaching one shows a clear "this model doesn't support images"
+  message; you can still attach text files.
 - **Text files** (any `text/*` MIME type or common source/markup extension) are inlined into the
   prompt as an `[Attached file: name]` part, so the agent can read them directly.
 
@@ -181,9 +183,11 @@ If the WebSocket drops, pending actions are cancelled rather than replayed on re
 
 After you send a message, the agent works through it using tools. You watch this live:
 
-- **Tool calls** appear in a collapsible tool panel in the message stream (name, arguments, and
-  output). Expanding a tool call shows its full result; long outputs are truncated with a toggle to
-  expand.
+- **Work blocks and tool calls** — tool activity for a turn is grouped into a **Work** block in the
+  message flow (after the turn's text). Completed steps move into collapsible history, while the
+  active step stays visible with inline per-call collapsible tool entries (name, arguments, and
+  output). Expand a tool call to inspect its full result; long outputs are truncated with a toggle to
+  expand. This replaces the old single shared `.tool-panel` wrapper.
 - **Confirmation prompts** — destructive operations (file writes/edits, shell commands, and others)
   pause for your approval unless the workspace is already trusted. The dialog offers:
   - **Allow once**, or **Always allow <tool> for this session** (session-scoped trust), and
@@ -196,7 +200,7 @@ After you send a message, the agent works through it using tools. You watch this
   session approaches its limit, CodeAssist automatically **compacts** context (summarizing old tool
   outputs and messages) so long conversations keep running. The compacted transcript is saved, so
   reopening the session does not re-summarize it from scratch. See [Context checkpoints](#context-checkpoints-and-resuming)
-  below and "Context window management" in the README for the thresholds.
+  below and "Context window management" in [Configuration](configuration.md).
 - **Continue** — when a multi-step task finishes (or needs more input), a Continue control lets you
   prompt the agent to carry on without re-typing full instructions.
 - **Interrupted turns** — if a turn is cancelled or the server crashes mid-stream, the partial
@@ -233,9 +237,10 @@ transcript is now *persisted* as a checkpoint for the session:
   covered; the chat itself is not modified.
 - **Budget rollover is different** — when a session hits its cumulative token budget, CodeAssist
   *does* rewrite history into a `[Conversation checkpoint]` row so work can continue with fresh
-  headroom. That is a deliberate, destructive reset (see "Session budget and rollover" in the
-  README), and it clears any saved context checkpoint. The counter is shared across turns and
-  reconnects for the same session; it is in-memory only, so restarting the server starts over.
+  headroom. That is a deliberate, destructive reset (see "Session budget and rollover" in
+  [Configuration](configuration.md)), and it clears any saved context checkpoint. The counter is
+  shared across turns and reconnects for the same session; it is in-memory only, so restarting the
+  server starts over.
 
 ## Footer telemetry: model, context, tokens
 
@@ -252,7 +257,7 @@ The sidebar footer shows two live readouts:
 
 ## Staged revert, redo, and per-message diff
 
-CodeAssist supports a non-destructive staged revert workflow for conversation history:
+CodeAssist supports a non-destructive staged revert workflow for conversation history.
 
 - **Revert here** — each user/assistant message has a **Revert here** action, available as soon as the
   turn completes (and after reopening the session). Staging a revert marks that message and everything
@@ -267,12 +272,14 @@ CodeAssist supports a non-destructive staged revert workflow for conversation hi
 - **Redo** — after a committed revert, **Redo** restores the most recently committed reverted
   messages. Starting a new user message on a staged/committed-reverted timeline commits the staged
   revert and clears redo, creating a new branch.
-- **Per-message diff** — the **Diff** action shows a unified git-style patch for each `write`/`edit`
-  tool call recorded for that message: `---`/`+++` headers, `@@` hunk markers, and `+`/`-` lines.
-  The patch is generated when the tool completes from the captured preimage and the file content
-  immediately after the edit; raw file bytes are discarded and never returned by an API. Older
-  sessions recorded before patch generation was added fall back to a short metadata row (path,
-  action, size) instead. Binary edits and identical before/after content have no patch.
+- **Per-message diff** — click **Diff** on any assistant or user message to open a modal showing a
+  unified git-style patch for each `write`/`edit` tool call recorded for that message: `---`/`+++`
+  headers, `@@` hunk markers, and `+`/`-` lines. The patch is generated when the tool completes from
+  the captured preimage and the file content immediately after the edit; raw file bytes are discarded
+  and never returned by an API. Older sessions recorded before patch generation was added fall back to
+  a short metadata row (path, action, size) instead. Binary edits and identical before/after content
+  have no patch. If a turn made no recorded file changes, the modal reports that no file snapshot diff
+  was recorded.
 - **Restore files from this turn** — when a message has recorded write/edit restore points, the Diff
   dialog offers a restore action. It first shows a dry-run plan with the files to rewrite/delete, a
   git-status hint for each, and any conflicts. Restoring is all-or-nothing: if a file changed since
@@ -281,6 +288,9 @@ CodeAssist supports a non-destructive staged revert workflow for conversation hi
 - **Scope note** — staged revert still affects session/message history and agent context. Filesystem
   rollback is the separate, explicit restore action above; simply staging or committing a revert
   does not touch your files.
+
+> **Caveat:** staging or committing a revert while a turn is running is rejected (the endpoints
+> return 409). Wait for the current turn to finish before reverting.
 
 Slash commands: `/undo` (legacy last-turn undo), `/redo`, `/revert-clear`, `/revert-commit`.
 
@@ -307,23 +317,27 @@ control center for configuration and registries.
   Automations, Settings**. Clicking a section expands it if collapsed, smooth-scrolls to it, and
   flashes the heading so you see where you landed.
 - Every section is **collapsible** with a chevron toggle and shows a live **item count**
-  (e.g. `Skills (16)`). Collapse state is remembered per section.
+  (e.g. `Skills (N)`). Collapse state is remembered per section.
 - **← Back to chat** in the header returns to the chat workspace; the **Refresh** button (⟳) re-reads
   everything from the server/DB.
 
 ### Settings tab
 
-The Settings tab exposes UI-managed overrides that layer on top of `config.toml`. Settings are
-grouped (LLM, Server, Agent, Tools, Features). For each setting you see:
+The Settings tab exposes UI-managed overrides that layer on top of file-based configuration.
+For local installs, that base file is `config.toml`; in Docker, the entrypoint copies
+`config.docker.toml` over `/app/config.toml` on every boot, so file edits inside the container do
+not persist — use Settings UI/env vars or rebuild with `config.docker.toml` (see
+[Configuration](configuration.md)). Settings are grouped (LLM, Server, Agent, Tools, Features).
+For each setting you see:
 
 - Its label and description.
 - A **source badge**: `overridden` (a value set here in the UI), `profile` (supplied by the active
-  provider profile), `this session`, or `from config.toml` (the file's value, or the built-in
-  default).
+  provider profile), `this session`, or `from config.toml` (the file/default value for the current
+  install).
 - A **restart-required** note when applicable — such changes take effect after the server restarts.
 
 To change a value, edit it in place and click **Save** (top-right). Use the per-setting **Reset**
-button to drop your override and revert to the config.toml/default value. Click **Test LLM
+button to drop your override and revert to the config file/default value. Click **Test LLM
 connection** to ping the backend using the base URL and API key entered in the form; it reports how
 many models were returned or why the connection failed.
 
@@ -342,8 +356,8 @@ Use the **Profile** toolbar to manage reusable OpenAI-compatible provider config
   (`provider`, `base_url`, `api_key`, `model`, `context_window`, `vision`, `audio`, `timeout`) then
   show `profile` as their source; editing and saving those rows updates the active profile instead
   of creating flat overrides. Generation settings remain global.
-- Select **`(file / default)`** and activate it to return to `config.toml` values and ordinary UI
-  overrides. The active profile must be deactivated before it can be **Delete**d.
+- Select **`(file / default)`** and activate it to return to file/default configuration values and
+  ordinary UI overrides. The active profile must be deactivated before it can be **Delete**d.
 
 > Note: feature toggles (skills, plugins, MCP, LSP, git) are surfaced here. **Save** applies a live
 > subsystem reload where possible; server bind settings (host/port/password) still need a process
@@ -360,7 +374,7 @@ Each registry tab lists items in a table with an **Add/Create** form and per-ite
 | **LSP servers** | **Add** a server (name, command, args JSON, languages JSON). **Edit** via modal (name, command, args, languages, enabled). **Delete** with confirmation. |
 | **Plugins** | Listing of plugins discovered on disk (name, version, enabled), each with a **Delete** action. Plugins are executable code, so add or change them by editing the files under `codeassist/plugins/` and restarting. |
 | **Custom tools** | Listing of tools discovered in `runtime/custom_tools/`. **Reload custom tools** to re-scan the directory without restart. |
-| **Agents** | View agents (key, name, description, model). **Create** a custom agent (key, description, model, instructions). **Edit** custom agents via modal (description, instructions, model, max iterations). **Delete** custom agents with confirmation. Built-in agents (`default`, `research`, `review`, `build`, …) are marked `built-in` and cannot be edited or deleted. |
+| **Agents** | View agents (key, name, description, model). **Create** a custom agent (key, description, model, instructions). **Edit** custom agents via modal (description, instructions, model, max iterations). **Delete** custom agents with confirmation. Built-in agents (`default`, `research`, `review`, `build`, …) are marked `built-in`: they cannot be deleted, but their step budget is editable in Admin Agents; permissions and instructions remain code-defined. |
 
 The edit modal is a reusable inline dialog: fill in the fields, click **Save**, and the registry
 reloads to reflect the change. JSON fields (MCP config, LSP args/languages) accept pretty-printed or
@@ -402,9 +416,10 @@ these names through the existing automation event trigger.
 
 ### Automations
 
-The **Automations** section in Admin manages unattended jobs. Jobs are disabled until you set
-`[automations] enabled = true` in `config.toml` (or the equivalent UI/env override); the engine
-then schedules them while the server is running.
+The **Automations** section in Admin manages unattended jobs. Jobs are disabled until automations
+are enabled (`[automations].enabled = true` for local installs in `config.toml`; in Docker, use
+Settings UI/env vars or rebuild with `config.docker.toml` — see [Configuration](configuration.md));
+the engine then schedules them while the server is running.
 
 Each job has:
 
@@ -435,15 +450,30 @@ The dashboard (`kb.html`) is organized into tabs:
 |-----|---------|
 | **Dashboard** | Overview stats, entry counts, recent activity |
 | **Entries** | Browse, filter, edit, and delete knowledge entries |
-| **Search** | Full-text (and semantic, if enabled) search across all knowledge |
+| **Search** | Full-text and semantic search across all knowledge |
 | **Sessions** | Session history with their AI-generated summaries |
 | **Analytics** | Tool-usage charts and LLM cost/token tracking |
-| **PII Manager** | Scan entries for personal data (emails, IPs, keys, …) and redact or delete |
+| **PII Manager** | Scan for and redact personal information |
 | **Settings** | Configure auto-creation, confidence thresholds, and extraction behavior |
 | **Export/Import** | Download or restore the knowledge base as JSON; clear it |
 
-Semantic search is optional and needs an embedding model configured (`[llm] embedding_model` in
-`config.toml`). Full feature detail lives in the README's "Knowledge Base" sections.
+### PII protection
+
+The PII Manager automatically scans for:
+
+- Email addresses
+- IP addresses
+- Phone numbers
+- SSNs
+- Credit card numbers
+- API keys
+
+Review flagged entries and redact or delete as needed.
+
+Semantic search is optional and needs an embedding model configured (`[llm].embedding_model` for
+local installs in `config.toml`; in Docker, use Settings UI/env vars or rebuild with
+`config.docker.toml` — see [Configuration](configuration.md)). For the full KB reference, see
+[Knowledge Base](knowledge-base.md).
 
 ## Tool Manager
 
@@ -453,13 +483,13 @@ inspect and govern what the agent may do:
 | Tab | Purpose |
 |-----|---------|
 | **All Tools** | Browse the built-in and custom tools available to the agent |
-| **Custom Tools** | Review custom tools, trust/untrust them, and delete them |
+| **Custom Tools** | Review, trust/untrust, and delete custom tools |
 | **Security Scan** | Scan custom tools for dangerous patterns (network access, subprocess calls, file writes, …) |
 | **Usage Stats** | Tool usage statistics |
 
 Custom tools are Python files in `runtime/custom_tools/` and are scanned for risky behavior
-before you trust them. Built-in tools (`read`, `write`, `edit`, `shell`, `git`, `grep`, `webfetch`,
-`todo`, and more) are documented in the README's "Built-in tools" table.
+before you trust them. Review and trust tools before allowing unrestricted execution. For the
+built-in tool catalog, see [Configuration](configuration.md) and [Features](features.md).
 
 ## Skills in chat
 
@@ -470,11 +500,30 @@ Skills are reusable, guided workflows invoked from chat:
 - **By mention** — just describe what you want in plain language (for example "review this code" or
   "help me debug this"); the agent matches it to a skill when appropriate.
 
-Built-in coding skills (code-review, refactor, debug, test, explain, document, optimize, clean,
-security, convert, generate, migrate, lint) and non-coding examples (music, imagegen) ship with
-CodeAssist. Add your own as markdown files in `runtime/skills/` — see the README's "Skills"
-section for the frontmatter format. Custom and auto-created skills appear in the Admin page under
-**Skills**.
+Built-in coding skills and non-coding examples (such as `music` and `imagegen`) ship with
+CodeAssist. The authoritative built-in skill inventory lives in `codeassist/skills/`; workspace
+skills in `runtime/skills/` can shadow or extend them.
+
+**Creating custom skills:**
+
+Add markdown files to `runtime/skills/` with this structure:
+
+```markdown
+---
+name: my-skill
+description: What this skill does and when to use it
+slash: command
+---
+
+# Skill Name
+
+Instructions and rules here...
+```
+
+Skills are discovered automatically on startup. The `name` must match `[a-zA-Z0-9_-]+` — it becomes
+the filename. `description` must be a single line; if it contains a `"`, `\`, or a newline, quote
+the value and escape those characters (`\"`, `\\`, `\n`) the way the API and the `create_skill`
+tool write them. Custom and auto-created skills appear in the Admin page under **Skills**.
 
 ## Code Mode (`execute`)
 
@@ -498,12 +547,19 @@ D4 follow-up behavior:
 
 - **PTY output streaming**: active PTY output is broadcast as `pty_output` websocket events and rendered in the chat UI as live PTY panels.
 - **PTY restart persistence**: PTY metadata, dimensions, and output buffers are persisted under the
-  configured data directory (`data/pty_sessions.json` and `data/pty_buffers/` by default). Live
-  processes cannot be resumed after a server restart; recovered entries appear in the chat as PTY
-  panels marked lost, with a **Recreate** button that replays the original command and cwd in a new
-  terminal. Environment variables are not persisted wholesale; use an explicit command wrapper if a
-  recovered process needs specific environment setup.
-- **Worktree-aware sessions**: sessions can be bound to a workspace/worktree path inside the configured workspace. The sidebar selector lists git worktrees and is used when creating a new session; click the **WS** button on an existing session row to bind that session to the currently selected path (or back to **Default workspace**). The server rejects paths outside the configured workspace, persists the choice, and — for the active idle session — sends `set_workspace` over WebSocket so the running agent and workspace-scoped tools use the new path immediately. If the socket is not connected, the choice is saved and applies after reconnect.
+  configured data directory (`data/pty_sessions.json` and `data/pty_buffers/` by default; in Docker,
+  keep data on a persistent volume — see [Configuration](configuration.md)). Live processes cannot be
+  resumed after a server restart; recovered entries appear in the chat as PTY panels marked lost, with
+  a **Recreate** button that replays the original command and cwd in a new terminal. Environment
+  variables are not persisted wholesale; use an explicit command wrapper if a recovered process needs
+  specific environment setup.
+- **Worktree-aware sessions**: sessions can be bound to a workspace/worktree path inside the
+  configured workspace. The sidebar selector lists git worktrees and is used when creating a new
+  session; click the **WS** button on an existing session row to bind that session to the currently
+  selected path (or back to **Default workspace**). The server rejects paths outside the configured
+  workspace, persists the choice, and — for the active idle session — sends `set_workspace` over
+  WebSocket so the running agent and workspace-scoped tools use the new path immediately. If the socket
+  is not connected, the choice is saved and applies after reconnect.
 
 The existing `process` tool remains available for simpler background process management.
 
@@ -511,8 +567,10 @@ The existing `process` tool remains available for simpler background process man
 
 The optional `codeassist-worker` daemon proves remote tool routing without opening remote writes. It
 connects to the server over `ws://<host>:<port>/ws/worker/<session-id>` with a separate bearer token
-configured as `server.worker_token` (empty disables the endpoint). The session id in the URL is the
-binding: one worker may serve a session at a time, and reconnecting re-registers it.
+configured as `server.worker_token` for local installs in `config.toml` (in Docker, use env vars or
+rebuild with `config.docker.toml`; see [Configuration](configuration.md); empty disables the endpoint).
+The session id in the URL is the binding: one worker may serve a session at a time, and reconnecting
+re-registers it.
 
 Only `read`, `glob`, and `grep` route to the worker; every other tool runs locally. The daemon
 executes those tools against its own local workspace and validates paths against that workspace,
@@ -522,6 +580,15 @@ tool error rather than silently executing on the server.
 
 This is an early routing slice: it has no separate UI binding flow and no remote write/shell/git/pty
 execution.
+
+## Headless CLI and ACP
+
+CodeAssist also supports non-web entrypoints (Phase D2, Python-only):
+
+- `codeassist run "..."` runs a single prompt headlessly using the same agent/session/tool stack. Use `--continue` or `--session <id>` to continue a session, `--format text|final|json` for output, and pipe stdin when no message argument is provided.
+- `codeassist acp` starts an ACP stdio adapter (JSON-RPC 2.0 ndjson on stdin/stdout). It supports `initialize`, `session/new`, `session/load`, `session/list`, `session/prompt`, and `session/cancel`, streaming `session/update` notifications for text, reasoning, and tool calls.
+
+Both commands accept `--workspace`, `--config`, and LLM/server config overrides from the normal config path.
 
 ## Searching messages
 
@@ -566,22 +633,21 @@ transcript, so message text is never injected as HTML.
 
 ## Restart and recovery
 
-State is stored under `CODEASSIST_DATA_DIR` (`data/` by default, or a Docker named volume in the
-recommended setup) and in your mounted workspace. When the server restarts:
+State lives under `CODEASSIST_DATA_DIR` (`data/` by default, or a Docker named volume in the
+recommended setup) and in your mounted workspace. Schema migrations run automatically at startup,
+so a database written by an older version is upgraded in place. When the server restarts:
 
-- **Returns automatically:** the session list with titles, pins, agent choices, workspace bindings,
-  and messages — including partial assistant text saved when a turn was cancelled or the server
-  crashed mid-stream. Also durable: attachments, the message search index, compacted context
-  checkpoints, staged/committed reverts with redo stacks, and write/edit restore-point metadata
-  with preimages and generated patches. Oversized tool outputs remain as files in the workspace,
-  under `runtime/tool-output/` with the full session id in the filename.
-- **Recoverable but needs an action:** PTY sessions come back marked **lost**. Their saved command,
-  cwd, and dimensions are kept, and a **Recreate** button starts a fresh process with those settings;
-  the original process and its environment are gone, and buffered output is shown only as a byte
-  count rather than replayed into the new terminal.
-- **Does not return:** WebSocket connections, active streams, in-flight tool calls, queued controls,
-  session-scoped trust, and worker-daemon bindings (a worker must reconnect and re-register before it
-  can route calls). Nothing that was pending is replayed; send the request again after the restart.
+- **Durable:** sessions, titles/pins, agent choices, workspace bindings, messages (including partial
+  text saved if a turn was cancelled or the server crashed mid-stream), attachments, the message
+  search index, context checkpoints, staged and committed revert state with redo stacks, and
+  write/edit restore-point metadata with preimages and generated patches. Oversized tool outputs are
+  files under the workspace (`runtime/tool-output/`, named with the full session id).
+- **Metadata only:** PTY sessions are marked lost; saved output buffers stay on disk but are shown as
+  a byte count, not replayed into the new terminal. **Recreate** starts a fresh process using the
+  persisted command, cwd, and dimensions — not the original environment.
+- **Not durable:** live PTY processes, WebSocket connections, in-flight turns and their stream state,
+  session-scoped trust, and worker-daemon bindings. A worker must reconnect and re-register before it
+  can route calls; queued controls and pending tool calls are never replayed.
 
 For a portable backup or a move between machines, export the session as JSON
 ([Import and export sessions](#import-and-export-sessions)).

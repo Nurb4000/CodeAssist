@@ -1,7 +1,8 @@
 # UI Plan: Inline Per-Call Tool Grouping
 
-> Living doc for the tool-call rendering change. Updated as progress is made so it
-> can be continued across sessions. Last updated: 2026-09-25.
+> **Completed implementation log** (work recorded through 2026-09-26), kept for context
+> on why the renderer looks the way it does. It is not the current UI reference — see
+> the [user guide](../user-guide.md#what-happens-during-a-turn) for present behaviour.
 
 ## Context / Problem
 
@@ -31,7 +32,7 @@ opencode-style per-call collapse, but folded so it is not messy.
   sees, what gets compacted, or compaction thresholds. Storage/model/compaction
   paths are untouched.
 
-## Current State (as implemented)
+## Original State (before this change)
 
 | Concern | Location | Behavior |
 |---|---|---|
@@ -135,22 +136,22 @@ the reader sees "what the model said" → "what it did", matching opencode's flo
 - [x] CSS: removed `.tool-panel*`; added `.tool-call-stack`; `.tool-call` standalone border/radius
 - [x] One-line preview (`args → output`) always visible; full detail in body revealed on expand (`.tool-call.open`)
 - [x] `normalizeArgs`/`snippet`/`applyToolCallRender`/`matchToolCall` helpers; results update by stable id
-- [x] Manual smoke test (Chromium headless, real index.html + app.js) — PASS (2026-09-25):
-      MID_ACTIVE=1 / MID_HISTORY=0 mid-run; FINAL_ACTIVE=0 / FINAL_HISTORY=2 after endRun;
-      summary flushed to main flow (MAIN_FLOW_ASSISTANTS=1); per-step previews render
-      (`read`→`shell`); hasFollowUpContent()=true. Harness in /tmp/harness/{stub_inline.js,
-      drive_inline.js, gen.py, run_smoke.py} (ephemeral — rebuild with gen.py).
-- [x] Docker smoke test (build codeassist:ui-smoke, run container, curl /health + static
-      assets 200, drive container-served app.js headless) — PASS (2026-09-25): identical DOM
-      assertions to local run. Container serves byte-identical app.js (68711 bytes).
-- [x] Full backend suite passes (635)
+- [x] Manual smoke test with headless Chromium against the real `index.html` + `app.js` —
+      PASS (2026-09-25): active/history step counts and summary placement verified;
+      per-step previews and follow-up button rendered. Used an ephemeral local harness
+      (not committed).
+- [x] Docker smoke test (temporary smoke image, healthcheck + static assets, headless
+      run against container-served assets) — PASS (2026-09-25): identical DOM assertions.
+- [x] Backend suite passed at the time of the change (historical count; see the
+      [testing guide](../../tests/README.md) for current runs).
 
 ## Open Questions
 
-- Keep a per-message "expand/collapse all" toggle, or just per-call? (v1: per-call.)
-- Should parallel tool calls within one turn render in call order or grouped?
-  (Default: arrival/call order, inline.)
-- Any concern about very long tool-call stacks visually? (Collapse-by-default mitigates.)
+Historical design questions, resolved during implementation:
+
+- Expand/collapse all vs per-call: v1 shipped per-call blocks.
+- Parallel tool calls render in arrival/call order, inline.
+- Long stacks are mitigated by collapsed-by-default steps.
 
 ---
 
@@ -216,14 +217,14 @@ Files: `codeassist/static/app.js`, `codeassist/static/style.css`. Backend unchan
 - [x] Phase 2 browser smoke test (Chromium headless, real index.html + app.js):
       MID_ACTIVE=1 / MID_HISTORY=0 mid-run; FINAL_ACTIVE=0 / FINAL_HISTORY=2 after
       endRun; summary flushed to main flow (MAIN_FLOW_ASSISTANTS=1); per-step
-      previews render (`read`→`shell`); hasFollowUpContent()=true. See
-      /tmp/harness/{stub_inline.js,drive_inline.js,gen.py}.
+      previews render (`read`→`shell`); hasFollowUpContent()=true. Verified with an
+      ephemeral local harness (not committed).
 - [x] Fixed hasFollowUpContent() selector (`.message.assistant` never matched — role
       lives in a child `.message-role`; work steps are nested in .work-block, not
        direct #messages children). Continue button now shows after done.
-- [x] Phase 2 commit (4d26ccf)
-- [x] Smoke test re-verified 2026-09-25: local Chromium headless AND Docker container
-      (codeassist:ui-smoke, byte-identical app.js) both PASS identical assertions
+- [x] Phase 2 changes committed (see git history)
+- [x] Smoke test re-verified 2026-09-25: local Chromium headless AND a temporary Docker
+      smoke container both PASS identical assertions
       (MID_ACTIVE=1, FINAL_HISTORY=2, MAIN_FLOW_ASSISTANTS=1, HAS_FOLLOWUP=true).
 - [x] Fixed work-step prose/reasoning loss on reload: `appendStepProse` queried a
       nonexistent `.work-step-prose`; steps now build the same `.thinking-block` +
@@ -284,4 +285,4 @@ Files: `codeassist/static/app.js`, `codeassist/static/style.css`. Backend unchan
 - [x] Commit + push 2026-09-26: app.js work-section-collapsed-by-default + past-thinking
       container; config timeout default 360 -> 900 (config.py dataclass + Config.load
       fallback, config.example.toml, config.docker.toml); tests test_llm/test_config/
-      test_settings; .internal/STATUS.md.
+      test_settings; internal status tracker (not shipped).

@@ -937,7 +937,7 @@ body {
    own collapsible block (collapsed by default via .tool-call-body { display:none });
    the stack spaces them through the message flow, attached to the turn's prose so
    a call correlates with the action that triggered it. See
-   docs/ui-tool-grouping-plan.md. */
+   docs/plans/ui-tool-grouping.md. */
 .tool-call-stack {
     margin-top: 8px;
     display: flex;
@@ -1028,7 +1028,7 @@ body {
 /* Work block (Phase 2): groups tool-using steps apart from summaries. Inserted
    under the user message; the active step is always visible, completed steps
    collapse into history behind the header toggle. See
-   docs/ui-tool-grouping-plan.md.
+   docs/plans/ui-tool-grouping.md.
 
    It is a direct child of #messages, a sibling of .message, so it carries the
    same 800px column and auto side margins. Without them the header and step

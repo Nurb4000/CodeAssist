@@ -236,7 +236,7 @@ class TestEmbeddingsDoNotDialOpenAI:
     def test_chat_backend_alone_is_not_enough(self):
         """An LLM endpoint is not automatically an embedding endpoint."""
         client = embeddings_mod.EmbeddingClient(
-            _cfg(base_url="http://10.0.1.27:8080/v1", api_key="local")
+            _cfg(base_url="http://10.0.0.1:8080/v1", api_key="local")
         )
         assert client.available is False
         assert client.client is None
@@ -249,12 +249,12 @@ class TestEmbeddingsDoNotDialOpenAI:
         client = embeddings_mod.EmbeddingClient(
             _cfg(
                 embedding_model="nomic-embed-text",
-                base_url="http://10.0.1.27:8080/v1",
+                base_url="http://10.0.0.1:8080/v1",
                 api_key="local",
             )
         )
         assert client.available is True
-        assert "10.0.1.27" in str(client.client.base_url)
+        assert "10.0.0.1" in str(client.client.base_url)
 
     @pytest.mark.asyncio
     async def test_embed_on_unconfigured_client_makes_no_request(self):
