@@ -61,11 +61,12 @@ There is no custom login page — authentication is the browser's built-in basic
 A password enables **two independent checks**, which is why you may be asked for it more than once:
 
 1. **HTTP Basic (the browser's own prompt).** This authenticates the page and every API call
-   (`fetch`). The browser shows its native username/password dialog on the first request and then
-   caches the credentials for that site, so you normally enter them once per browser session.
-   - **The username is irrelevant.** The server only compares the password, so any username works —
-     including a blank one. Enter anything (for example `admin`) or leave it empty; only the password
-     matters. This is a common source of confusion and is safe to ignore.
+   (`fetch`). The browser shows its native login dialog on the first request and then caches the
+   credentials for that site, so you normally enter them once per browser session.
+   - **You only need to enter the password — the username field is not required.** The server
+     compares only the password, so leave the username blank (or put anything in it, e.g. `admin`);
+     it is ignored entirely. The box exists because it is the browser's standard dialog, not because
+     CodeAssist needs a name. This is the most common source of confusion, so it is safe to leave empty.
 2. **WebSocket (`Sec-WebSocket-Protocol`).** The live chat runs over a WebSocket, which authenticates
    separately from the page. Browsers do not attach HTTP Basic credentials to a WebSocket upgrade, so
    the app collects the password a second time in a small inline prompt in the sidebar (near the
