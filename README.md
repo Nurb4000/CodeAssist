@@ -89,6 +89,10 @@ If you expose the server beyond localhost (`host = "0.0.0.0"`), set a password u
 port has full access to the workspace. Use `env:VAR` for secret values and never commit
 `config.toml` or `.env`.
 
+Note that this sets only a password, not a user name, as CodeAssist is still targeted for
+single-developer use per instance. Your web browser may prompt for a user name when it asks
+for credentials — you can leave it blank.
+
 ### Context window management
 
 CodeAssist compacts long conversations in two levels (tool outputs summarized, then old
