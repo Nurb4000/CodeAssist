@@ -1785,6 +1785,14 @@ body {
 
 #user-input:focus { border-color: var(--accent-dim); }
 
+/* Gated while disconnected: still editable so a queued message can send on
+   reconnect, but visually not "ready" so it does not masquerade as connected. */
+#user-input.input-disconnected {
+    opacity: 0.6;
+    border-style: dashed;
+    border-color: var(--border);
+}
+
 #send-btn {
     background: var(--accent-dim);
     border: none;
