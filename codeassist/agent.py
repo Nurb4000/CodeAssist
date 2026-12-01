@@ -986,14 +986,49 @@ class Agent:
         args = getattr(tc, "arguments", {}) or {}
         file_path = args.get("file_path", args.get("path", ""))
         if not file_path:
+            # Tools without a structured file argument (e.g. `shell`) can still
+            # change files. Infer the targets from the command so their edits
+            # show up in Diff too.
+            if name == "shell":
+                await self._log_shell_file_snapshots(args, message_id)
             return
         if name in ("write", "edit"):
-            action = name
-            preview = str(args.get("content", ""))[:500]
-        elif name == "read":
-            action = "read"
-            preview = None
-        else:
+            await self._snapshot_written_file(name, args, message_id)
+            return
+        if name == "read":
+            await self._snapshot_read_file(file_path, message_id)
+
+    async def _snapshot_written_file(
+        self, action: str, args: dict, message_id: str | None,
+    ) -> None:
+        """Snapshot a file's post-write content for the per-message Diff.
+
+        Reads the file as it actually sits on disk after the write/edit ran so
+        the Diff shows real content (an `edit` only carries the replacement
+        string, not the resulting file). Falls back to the tool's declared
+        content when the file is not on disk -- e.g. a unit test that calls the
+        helper directly without running the tool first. Best-effort: a failed
+        read or resolution must never break the turn.
+        """
+        if not message_id:
+            return
+        file_path = args.get("file_path", args.get("path", ""))
+        if not file_path:
+            return
+        preview = None
+        try:
+            workspace = await self._restore_workspace()
+            resolved = resolve_restore_path(file_path, workspace)
+            if resolved.is_file():
+                preview = resolved.read_text(errors="replace")[:500]
+        except Exception:  # noqa: BLE001 — resolution is best-effort
+            log.debug("Could not resolve %s for snapshot", file_path)
+        if preview is None:
+            if action == "write":
+                preview = str(args.get("content", ""))[:500]
+            elif action == "edit":
+                preview = str(args.get("new_string", ""))[:500]
+        if preview is None:
             return
         try:
             await KnowledgeBase.log_file_snapshot(
@@ -1005,6 +1040,75 @@ class Agent:
             )
         except Exception:  # noqa: BLE001 — snapshot logging is best-effort
             log.debug("Failed to log file snapshot for %s", file_path)
+
+    async def _snapshot_read_file(self, file_path: str, message_id: str | None) -> None:
+        """Record a read with no content preview (matches prior Diff behaviour)."""
+        if not message_id:
+            return
+        try:
+            await KnowledgeBase.log_file_snapshot(
+                session_id=self.session.id,
+                file_path=str(file_path),
+                action="read",
+                content_preview=None,
+                message_id=message_id,
+            )
+        except Exception:  # noqa: BLE001 — snapshot logging is best-effort
+            log.debug("Failed to log file snapshot for %s", file_path)
+
+    @staticmethod
+    def _shell_modified_files(command: str) -> list[str]:
+        """Best-effort files a shell command writes via redirection or tee.
+
+        Catches ``> file`` and ``>> file`` (overwrite/append) and ``tee [opts]
+        file``. Not a full shell parser -- just enough to catch the common
+        "append text to a file" case so those changes appear in Diff rather than
+        being reported as "no file changes recorded".
+        """
+        if not command:
+            return []
+        targets: list[str] = []
+        seen: set[str] = set()
+        discard = {"/dev/null", "/dev/stdout", "/dev/stderr"}
+        for match in re.finditer(r">>?\s*(['\"]?)([^\s;|&<>'\"]+)\1", command):
+            path = match.group(2)
+            if path not in seen and path not in discard:
+                seen.add(path)
+                targets.append(path)
+        for match in re.finditer(r"\btee\s+(?:-[a-zA-Z]+\s+)*(['\"]?)([^\s;|&<>'\"]+)\1", command):
+            path = match.group(2)
+            if path not in seen and path not in discard:
+                seen.add(path)
+                targets.append(path)
+        return targets
+
+    async def _log_shell_file_snapshots(
+        self, args: dict, message_id: str | None,
+    ) -> None:
+        """Snapshot every file a shell command wrote, keyed to this turn."""
+        if not message_id:
+            return
+        for path in self._shell_modified_files(args.get("command", "")):
+            preview = None
+            try:
+                workspace = await self._restore_workspace()
+                resolved = resolve_restore_path(path, workspace)
+                if resolved.is_file():
+                    preview = resolved.read_text(errors="replace")[:500]
+            except Exception:  # noqa: BLE001 — best-effort
+                log.debug("Could not resolve %s for shell snapshot", path)
+            if preview is None:
+                continue
+            try:
+                await KnowledgeBase.log_file_snapshot(
+                    session_id=self.session.id,
+                    file_path=str(path),
+                    action="write",
+                    content_preview=preview,
+                    message_id=message_id,
+                )
+            except Exception:  # noqa: BLE001 — snapshot logging is best-effort
+                log.debug("Failed to log shell file snapshot for %s", path)
 
     @staticmethod
     def _restore_target_path(name: str, arguments: dict) -> str | None:
@@ -1564,6 +1668,12 @@ class Agent:
             await self._discard_restore_point(point_id)
             raise
         await self._complete_restore_point(point_id, name, arguments, error=result.error)
+        # Capture a Diff snapshot for inner file writes/edits. The outer `execute`
+        # call is what the post-loop sees, so key this to the stream message id
+        # (set by _exec_tool) exactly like the restore point above -- otherwise
+        # Code Mode file edits would never appear in per-message Diff.
+        if name in ("write", "edit") and not result.error:
+            await self._snapshot_written_file(name, arguments, _RESTORE_MESSAGE_ID.get())
         return result
 
     async def _promote_plan_task(self) -> list[dict] | None:
