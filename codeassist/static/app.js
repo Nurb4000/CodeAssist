@@ -1143,17 +1143,19 @@ function markTurnElement(el, record) {
 // One implementation for both the reload and live paths. Idempotent: a turn can
 // emit more than one terminal frame (error then done), and the second one must
 // not stack duplicate buttons on the same bubble.
-function addMessageActions(el, messageId) {
+function addMessageActions(el, messageId, { diffOnly = false } = {}) {
     if (!el || el.querySelector(':scope > .message-actions')) return;
     const actions = document.createElement('div');
     actions.className = 'message-actions';
-    const revertBtn = document.createElement('button');
-    revertBtn.type = 'button';
-    revertBtn.className = 'message-action-btn';
-    revertBtn.textContent = 'Revert here';
-    revertBtn.title = 'Stage revert at this message (non-destructive until committed)';
-    revertBtn.addEventListener('click', () => stageRevertAt(messageId));
-    actions.appendChild(revertBtn);
+    if (!diffOnly) {
+        const revertBtn = document.createElement('button');
+        revertBtn.type = 'button';
+        revertBtn.className = 'message-action-btn';
+        revertBtn.textContent = 'Revert here';
+        revertBtn.title = 'Stage revert at this message (non-destructive until committed)';
+        revertBtn.addEventListener('click', () => stageRevertAt(messageId));
+        actions.appendChild(revertBtn);
+    }
     const diffBtn = document.createElement('button');
     diffBtn.type = 'button';
     diffBtn.className = 'message-action-btn';
@@ -1164,11 +1166,11 @@ function addMessageActions(el, messageId) {
     el.appendChild(actions);
 }
 
-function attachMessageId(el, messageId, { actions = true } = {}) {
+function attachMessageId(el, messageId, { actions = true, diffOnly = false } = {}) {
     if (!el || messageId == null) return false;
     if (el.dataset.messageId != null) return false;
     el.dataset.messageId = String(messageId);
-    if (actions) addMessageActions(el, String(messageId));
+    if (actions) addMessageActions(el, String(messageId), { diffOnly });
     return true;
 }
 
@@ -1200,7 +1202,12 @@ function applyTurnIds(record, data) {
     proseIds.forEach((id, i) => { if (i < assistantEls.length) attachMessageId(assistantEls[i], id); });
 
     const steps = Array.from(messagesEl.querySelectorAll(`.work-step[data-turn-token="${token}"]`));
-    toolIds.forEach((id, i) => { if (i < steps.length) attachMessageId(steps[i], id, { actions: false }); });
+    // Tool-call steps carry the file snapshots/restore points (keyed to the
+    // assistant tool-call message id), but previously got no actions, so the
+    // bubble that actually changed a file had no Diff button while the prose
+    // bubbles -- which *do* get Diff buttons -- had no changes. Give each a
+    // Diff-only button so clicking the step that made the edit shows its diff.
+    toolIds.forEach((id, i) => { if (i < steps.length) attachMessageId(steps[i], id, { actions: true, diffOnly: true }); });
 }
 
 // Advance the optimistic turn queue after a terminal frame. A queued follow-up

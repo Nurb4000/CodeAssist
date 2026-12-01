@@ -109,3 +109,40 @@ test('tool work steps receive their persisted message ids', async () => {
   assert.equal(actionButtons(bubbles(env, 'assistant')[0]).length, 2);
   assert.deepEqual(env.errors, []);
 });
+
+test('tool work steps get a Diff-only button (the bubble that changed files)', async () => {
+  const env = await boot();
+  startTurn(env, 'edit a file');
+  env.feed({
+    type: 'tool_call',
+    name: 'edit',
+    arguments: '{"file_path":"src/main.py","old_string":"1","new_string":"2"}',
+    id: 'tc1',
+  });
+  env.feed({ type: 'tool_result', id: 'tc1', output: 'ok' });
+  env.feed({ type: 'text_delta', content: 'Done.' });
+  env.feed({
+    type: 'done',
+    user_message_ids: ['u1'],
+    tool_message_ids: ['t1'],
+    prose_message_ids: ['a1'],
+  });
+  await gap();
+
+  const step = steps(env.document)[0];
+  // The tool-call step carries the file snapshots/restore points, so it must be
+  // the one with a Diff button. It gets Diff only (no Revert), unlike prose/user.
+  assert.equal(step.dataset.messageId, 't1');
+  assert.deepEqual(
+    actionButtons(step).map((b) => b.textContent),
+    ['Diff'],
+  );
+  // Prose bubble still gets both buttons and a distinct id.
+  const assistant = bubbles(env, 'assistant')[0];
+  assert.equal(assistant.dataset.messageId, 'a1');
+  assert.deepEqual(
+    actionButtons(assistant).map((b) => b.textContent),
+    ['Revert here', 'Diff'],
+  );
+  assert.deepEqual(env.errors, []);
+});
