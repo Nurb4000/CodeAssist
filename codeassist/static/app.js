@@ -3575,6 +3575,31 @@ function connectWS() {
     };
 }
 
+const INPUT_PLACEHOLDER = 'Ask me anything...';
+let inputGated = false;
+
+// Visually signal that the input is not ready when disconnected, without
+// breaking sendMessage's queue-ahead path (which keeps the input enabled and
+// sends once the socket reconnects). Only 'disconnected'/'error' gate; any other
+// status restores the normal placeholder and border. Kept in sync with the
+// footer connection-status so the two never disagree.
+function gateInputForConnection(status) {
+    if (!inputEl) return;
+    const notReady = status === 'disconnected' || status === 'error';
+    if (notReady && !inputGated) {
+        inputGated = true;
+        if (!inputEl.dataset.origPlaceholder) {
+            inputEl.dataset.origPlaceholder = inputEl.placeholder || INPUT_PLACEHOLDER;
+        }
+        inputEl.placeholder = 'Disconnected — will send when reconnected';
+        inputEl.classList.add('input-disconnected');
+    } else if (!notReady && inputGated) {
+        inputGated = false;
+        inputEl.placeholder = inputEl.dataset.origPlaceholder || INPUT_PLACEHOLDER;
+        inputEl.classList.remove('input-disconnected');
+    }
+}
+
 function updateConnectionStatus(status) {
     let el = document.getElementById('connection-status');
     if (!el) {
@@ -3593,6 +3618,7 @@ function updateConnectionStatus(status) {
     el.style.color = status === 'connected' ? 'var(--green)' : status === 'error' ? 'var(--red)' : 'var(--yellow)';
     el.style.fontSize = '11px';
     el.style.marginBottom = '4px';
+    gateInputForConnection(status);
 }
 
 function sendMessage(delivery = deliveryMode) {
@@ -3621,7 +3647,10 @@ function sendMessage(delivery = deliveryMode) {
         // socket of a session the user switched to in the meantime (§9).
         const queuedSessionId = currentSessionId;
         const queuedDelivery = chosenDelivery;
-        showError('Not connected to server. Reconnecting...');
+        // The input is already gated (placeholder + style) by updateConnectionStatus;
+        // tell the user the message is queued rather than flashing a red error that
+        // then silently vanishes or drops after the retry window.
+        showStatus('Queued — will send automatically when reconnected.', 'info');
         connectWS();
         // Queue the message to send after connection
         const checkAndSend = setInterval(() => {
