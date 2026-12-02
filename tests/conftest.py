@@ -7,6 +7,70 @@ from fastapi.testclient import TestClient
 import codeassist.session as _session_mod
 from codeassist.worker_registry import worker_registry
 
+# --------------------------------------------------------------------------- #
+# aiosqlite teardown robustness                                                #
+# --------------------------------------------------------------------------- #
+# aiosqlite runs one non-daemon worker thread per connection. After a test's
+# TestClient/anyio event loop closes, a lingering thread can try to schedule a
+# result on that closed loop and raise "Event loop is closed", which pytest
+# surfaces as an unhandled-thread exception (flaky setup ERRORS in long runs).
+# This patch makes the worker tolerant of a closed loop: it finalizes the future
+# directly instead, so no exception escapes the thread. The live-loop path is
+# byte-for-byte the same call, so normal behavior is unchanged.
+try:  # pragma: no cover - defensive; aiosqlite is always present in the suite
+    import aiosqlite.core as _aiocore
+
+    def _resilient_set_result(fut, result):
+        try:
+            _aiocore.set_result(fut, result)
+        except RuntimeError:
+            # Loop closed between scheduling and running this callback; mark the
+            # future done without re-raising so no unhandled exception escapes.
+            try:
+                fut.set_result(result)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _resilient_set_exception(fut, exc):
+        try:
+            _aiocore.set_exception(fut, exc)
+        except RuntimeError:
+            try:
+                fut.set_exception(exc)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _schedule_result(fut, setter, value):
+        loop = fut.get_loop()
+        try:
+            loop.call_soon_threadsafe(setter, fut, value)
+        except RuntimeError:
+            # Loop already closed at teardown; finalize directly so the waiter
+            # stops blocking.
+            try:
+                setter(fut, value)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _resilient_connection_worker_thread(tx):
+        while True:
+            future, function = tx.get()
+            try:
+                result = function()
+                if future is not None:
+                    _schedule_result(future, _resilient_set_result, result)
+                if result is _aiocore._STOP_RUNNING_SENTINEL:
+                    break
+            except BaseException as e:  # noqa: B036 - mirror aiosqlite's handling
+                if future is not None:
+                    _schedule_result(future, _resilient_set_exception, e)
+
+    _aiocore.set_result = _resilient_set_result
+    _aiocore.set_exception = _resilient_set_exception
+    _aiocore._connection_worker_thread = _resilient_connection_worker_thread
+except Exception:  # noqa: BLE001 - never let patching break the suite import
+    pass
+
 # Redirect all DB operations to a test-only database so we never touch production data
 _TEST_DB_PATH = Path(__file__).resolve().parent.parent / "data" / "codeassist_test.db"
 
@@ -125,6 +189,14 @@ def live_client(monkeypatch, test_workspace):
     try:
         with TestClient(server.app, raise_server_exceptions=False) as client:
             yield client
+            # Stop the app's aiosqlite worker threads while this fixture's event
+            # loop is still alive. The autouse clean_database teardown runs after
+            # the TestClient context manager has already closed this loop, so if we
+            # leave stopping to it, conn.stop() delivers its STOP sentinel to a
+            # closed loop and the worker thread raises "Event loop is closed" --
+            # which surfaces as setup ERRORS for later tests in a full run. Doing
+            # it here, on a live loop, reaps the threads cleanly instead.
+            _session_mod.reset_pool()
     finally:
         # Restore module globals the app lifespan mutated, to avoid leaking
         # server state into other tests (e.g. the live tool registry).
