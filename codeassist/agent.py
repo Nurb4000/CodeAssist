@@ -1198,6 +1198,93 @@ class Agent:
         except Exception:  # noqa: BLE001 — finalization must never break a turn
             log.debug("Failed to complete restore point %s", point_id, exc_info=True)
 
+    async def _capture_multi_restore_points(
+        self,
+        name: str,
+        arguments: dict,
+        message_id: str | None,
+        tool_call_id: str | None,
+    ) -> list[tuple[str, str]]:
+        """Capture a preimage restore point for every file a shell/execute edit writes.
+
+        ``write``/``edit`` carry a structured ``file_path`` and go through
+        :meth:`_capture_restore_point`. ``shell``/``execute`` embed their targets
+        in the command (``> file``, ``>> file``, ``tee file``), so infer them here
+        and capture one point per file. This hook fires ahead of execution, so the
+        preimage is taken *before* the command runs -- that is what lets the later
+        diff show a real unified patch instead of only a static post-content
+        preview. Returns ``(point_id, rel_path)`` pairs so completion can re-read
+        each file's postimage. Best-effort: a capture failure never breaks a run.
+        """
+        if not message_id:
+            return []
+        command = (arguments or {}).get("command", "")
+        paths = self._shell_modified_files(command)
+        if not paths:
+            return []
+        try:
+            workspace = await self._restore_workspace()
+        except Exception:  # noqa: BLE001 — capture must never block a tool call
+            log.debug("Could not resolve workspace for shell restore capture", exc_info=True)
+            return []
+        handles: list[tuple[str, str]] = []
+        for rel in paths:
+            try:
+                resolved = resolve_restore_path(rel, workspace)
+                existed = resolved.is_file()
+                content = resolved.read_bytes() if existed else b""
+                point_id = await KnowledgeBase.create_restore_point(
+                    session_id=self.session.id,
+                    message_id=message_id,
+                    tool_call_id=tool_call_id,
+                    file_path=rel,
+                    action=name,
+                    existed=existed,
+                    content=content,
+                    content_hash=hash_file_bytes(content) if existed else None,
+                    size_bytes=len(content) if existed else None,
+                )
+                handles.append((point_id, rel))
+            except Exception:  # noqa: BLE001 — capture must never block a tool call
+                log.debug("Failed to capture restore point for shell file %s", rel, exc_info=True)
+        return handles
+
+    async def _complete_multi_restore_points(
+        self,
+        handles: list[tuple[str, str]],
+        *,
+        error: bool = False,
+    ) -> None:
+        """Finalize (or discard) the shell/execute restore points captured earlier.
+
+        Re-reads each file's postimage and lets :meth:`complete_restore_point`
+        derive the unified patch from the stored preimage. On error the points are
+        discarded so a failed command leaves no stale diff behind.
+        """
+        if not handles:
+            return
+        if error:
+            for point_id, _ in handles:
+                await self._discard_restore_point(point_id)
+            return
+        try:
+            workspace = await self._restore_workspace()
+        except Exception:  # noqa: BLE001
+            for point_id, _ in handles:
+                await self._discard_restore_point(point_id)
+            return
+        for point_id, rel in handles:
+            try:
+                resolved = resolve_restore_path(rel, workspace)
+                content = resolved.read_bytes() if resolved.is_file() else None
+                after_hash = hash_file_bytes(content) if content is not None else None
+                after_size = len(content) if content is not None else None
+                await KnowledgeBase.complete_restore_point(
+                    point_id, after_hash, after_size, after_content=content
+                )
+            except Exception:  # noqa: BLE001 — completion must never break a turn
+                log.debug("Failed to complete restore point for shell file %s", rel, exc_info=True)
+
     async def _persist_interrupted_step(
         self,
         stream_msg_id: str,
@@ -2959,12 +3046,22 @@ class Agent:
                     start = time.monotonic()
                     token = _RESTORE_MESSAGE_ID.set(msg_id)
                     point_id = None
+                    shell_handles = []
                     try:
                         # Only confirmed calls reach here, so capture is always
-                        # downstream of the permission/confirmation gates.
-                        point_id = await self._capture_restore_point(
-                            tc.name, tc.arguments, msg_id, tc.id
-                        )
+                        # downstream of the permission/confirmation gates. A
+                        # write/edit carries a structured file_path; a shell/execute
+                        # edit embeds its targets in the command, so capture a point
+                        # per inferred modified file so those edits also show a
+                        # unified patch in Diff rather than only a static preview.
+                        if tc.name in ("write", "edit"):
+                            point_id = await self._capture_restore_point(
+                                tc.name, tc.arguments, msg_id, tc.id
+                            )
+                        else:
+                            shell_handles = await self._capture_multi_restore_points(
+                                tc.name, tc.arguments, msg_id, tc.id
+                            )
                         try:
                             if tc.name == "execute":
                                 ex = self.tools.get("execute")
@@ -3004,7 +3101,10 @@ class Agent:
                             else:
                                 result = await self.tools.execute(tc.name, tc.arguments)
                         except BaseException:
-                            await self._discard_restore_point(point_id)
+                            if point_id:
+                                await self._discard_restore_point(point_id)
+                            for pid, _ in shell_handles:
+                                await self._discard_restore_point(pid)
                             raise
                         duration_ms = int((time.monotonic() - start) * 1000)
 
@@ -3020,8 +3120,12 @@ class Agent:
                                 result.output, filepath, tc.name
                             )
 
-                        await self._complete_restore_point(
-                            point_id, tc.name, tc.arguments, error=result.error
+                        if point_id:
+                            await self._complete_restore_point(
+                                point_id, tc.name, tc.arguments, error=result.error
+                            )
+                        await self._complete_multi_restore_points(
+                            shell_handles, error=result.error
                         )
                         return tc, result, truncated, duration_ms
                     finally:
