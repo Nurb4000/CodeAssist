@@ -54,6 +54,23 @@ def _isolate_overrides_file():
         pass
 
 
+# Deployment env vars that override config.toml at load time (see
+# Config.refresh_workspace and Config.apply_env_overrides). Many tests boot the
+# real app against an isolated config.toml, so a host-set value such as
+# CODEASSIST_WORKSPACE=/workspace would silently win over the fixture's workspace
+# and break isolation -- the suite passes on a dev machine (no such env) but fails
+# inside a containerized deployment that exports them. Scrub them around every test
+# so config.toml stays authoritative; monkeypatch restores the originals after.
+_DEPLOYMENT_ENV_OVERRIDES = ("CODEASSIST_WORKSPACE", "CODEASSIST_HOST", "CODEASSIST_PORT")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_deployment_env(monkeypatch):
+    for name in _DEPLOYMENT_ENV_OVERRIDES:
+        monkeypatch.delenv(name, raising=False)
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _reset_settings_store():
     """SettingsStore caches state across tests; reset before each run."""
