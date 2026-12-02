@@ -238,7 +238,13 @@ def test_http_auth_cookie_is_set_and_accepted(live_client):
         cookie_val = r.cookies["codeassist_auth"]
         assert live_client.get("/api/config", cookies={"codeassist_auth": cookie_val}).status_code == 200
 
-        # A tampered signature is rejected.
+        # A tampered signature is rejected. Clear the jar first so only the
+        # tampered cookie is sent: the client's cookie jar still holds the valid
+        # cookie from the request above, and httpx resends it alongside any
+        # explicit per-request cookie. Which one wins depends on cookie ordering,
+        # which varies by httpx version -- without clearing, a valid cookie from
+        # the jar can satisfy an otherwise-tampered request (200 instead of 401).
+        live_client.cookies.clear()
         bad = f"{cookie_val.split('.', 1)[0]}.deadbeef"
         assert live_client.get("/api/config", cookies={"codeassist_auth": bad}).status_code == 401
     finally:

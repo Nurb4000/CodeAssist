@@ -20,4 +20,12 @@ config.example.toml
 tests/
 codeassist.egg-info/
 *.md
+# Documentation carrying <!-- COUNT:... --> markers read directly by
+# tests/test_doc_counts.py::test_validate_targets_* from REPO_ROOT. Excluded by the
+# *.md rule above, but the test needs them present in the image, so re-include just
+# these four (keeps the rest of the *.md set out of the image).
+!README.md
+!docs/features.md
+!docs/architecture/design.md
+!tests/README.md
 run_tests.sh

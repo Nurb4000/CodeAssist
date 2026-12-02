@@ -46,6 +46,12 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY . .
 RUN pip install --no-cache-dir -e .
 
+# Documentation carrying <!-- COUNT:... --> markers consumed by
+# tests/test_doc_counts.py::test_validate_targets_*. These files are excluded by
+# .dockerignore's *.md rule, but the test reads them directly from REPO_ROOT, so
+# copy exactly the ones the test needs (keeps the image lean).
+COPY README.md docs/features.md docs/architecture/design.md tests/README.md ./
+
 # Never ship a baked-in SQLite DB (schema/WAL files copy sneakier than
 # .dockerignore patterns). The image must start with a clean data dir; at
 # runtime /app/data is the persistence volume.

@@ -11,6 +11,94 @@ from .security import WorkspaceViolationError, validate_directory
 log = logging.getLogger(__name__)
 
 
+def _stat_ppid(pid: int) -> int | None:
+    """Return a PID's parent from /proc/<pid>/stat, parsing robustly.
+
+    The comm field is parenthesised and may itself contain spaces or ')', so we
+    split on the LAST ')' rather than the first.
+    """
+    try:
+        data = Path(f"/proc/{pid}/stat").read_text()
+        return int(data.rsplit(")", 1)[1].split()[1])
+    except Exception:  # noqa: BLE001 - a vanished entry just means it is gone
+        return None
+
+
+def _collect_subtree(root_pid: int) -> set[int]:
+    """Return root_pid and every PID that descends from it.
+
+    Built by walking /proc once (pid -> ppid) then walking parent chains, so the
+    whole tree is captured *before* any kill. The instant the shell dies its
+    children reparent to init, which would otherwise hide them from us.
+    """
+    children: dict[int, list[int]] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        ppid = _stat_ppid(pid)
+        if ppid is not None:
+            children.setdefault(ppid, []).append(pid)
+
+    found: set[int] = set()
+    stack = [root_pid]
+    while stack:
+        pid = stack.pop()
+        if pid in found:
+            continue
+        found.add(pid)
+        stack.extend(children.get(pid, ()))
+    return found
+
+
+def _kill_pid(pid: int) -> None:
+    """SIGKILL one PID, ignoring the races that outlive a killed tree."""
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _is_reaped(pid: int) -> bool:
+    """True if ``pid`` no longer exists (was reaped), not merely a lingering zombie.
+
+    A SIGKILLed process that its parent never waited on becomes a zombie: it still
+    answers signal 0, so ``os.kill(pid, 0)`` looks alive. Only a real reap removes
+    the PID slot. This container's PID 1 does not reap reparented zombies, so this
+    distinction is what lets us tell "killed" from "gone".
+    """
+    try:
+        os.kill(pid, 0)
+        return False
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+
+
+def _terminate_tree(proc) -> None:
+    """Reap a timed-out command's whole process tree (see ShellTool.execute).
+
+    Kill leaves first so live parents blocked in ``wait()`` reap their children,
+    then reap-wait briefly, then SIGKILL any survivors and the process group. This
+    guarantees grandchildren are actually reaped rather than left as zombies whose
+    parent already died and was reparented to a non-reaping init.
+    """
+    tree = _collect_subtree(proc.pid)
+    leaves = [p for p in tree if p != proc.pid]
+    for pid in leaves:
+        _kill_pid(pid)
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline and not all(_is_reaped(p) for p in leaves):
+        time.sleep(0.02)
+    for pid in tree:
+        _kill_pid(pid)
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        _kill_pid(proc.pid)
+
+
 class ShellTool(Tool):
     name = "shell"
     description = "Execute a shell command. Returns stdout and stderr. Use workdir to set the working directory."
@@ -76,18 +164,15 @@ class ShellTool(Tool):
                 await self._read_both(proc, timeout)
             )
         except TimeoutError:
-            # `command` runs under /bin/sh -c; a backgrounded grandchild inherits
-            # the shell's process group. proc.kill() only reaps the shell and
-            # orphans the grandchild, which then runs for the full original
-            # lifetime. Putting the child in its own session and killing the
-            # whole group on timeout reaps grandchildren too.
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
+            # `command` runs under /bin/sh -c; a backgrounded grandchild shares the
+            # shell's process group. We put the child in its own session so we can
+            # target that group, then reap the whole tree. Group-kill alone is not
+            # enough here: this container's PID 1 does not reap reparented zombies,
+            # so SIGKILLing a parent first orphans its child to init and it lingers
+            # as a zombie (still answers signal 0). Kill leaves first so any live
+            # parent still blocked in `wait()` reaps its child, reap-wait briefly,
+            # then kill whatever is left plus the group.
+            _terminate_tree(proc)
             return ToolResult(output=f"Error: command timed out after {timeout}s", error=True)
         except Exception as e:  # noqa: BLE001
             return ToolResult(output=f"Error executing command: {e}", error=True)
@@ -123,14 +208,13 @@ class ShellTool(Tool):
 
     @staticmethod
     def _kill_process_group(proc):
-        """SIGKILL the command's process group (reaps backgrounded grandchildren)."""
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
+        """Reap the command's whole process tree (reaps grandchildren).
+
+        See _terminate_tree: leaves first so live parents reap their children, then
+        kill survivors and the group. Group-kill alone can leave a reparented
+        grandchild alive as a zombie in some container kernels.
+        """
+        _terminate_tree(proc)
 
     async def _read_budgeted(self, stream):
         """Read a subprocess pipe with a hard memory budget.
