@@ -1,6 +1,7 @@
 """Session-related API routes (REST endpoints only)."""
 import asyncio
 import contextlib
+import json
 import logging
 from datetime import date
 from pathlib import Path
@@ -15,6 +16,50 @@ MAX_MESSAGE_LEN = 100_000
 MAX_SEARCH_QUERY_LEN = 500
 MAX_SEARCH_LIMIT = 200
 MESSAGE_SEARCH_ROLES = frozenset({"user", "assistant", "tool"})
+
+
+def _turn_message_ids(messages: list[dict], target_id: str) -> list[str]:
+    """Every message id in the turn containing ``target_id``.
+
+    A turn is the run of consecutive non-user messages that follows a user
+    message (up to, but not including, the next user message). Restore points
+    and file snapshots are keyed to the assistant *tool-call* message id, while
+    the Diff button on the turn's prose bubble is keyed to the prose message id
+    -- so scoping a single ``message_id`` misses the turn's file changes.
+    """
+    ids = [m["id"] for m in messages]
+    if target_id not in ids:
+        return [target_id]
+    idx = ids.index(target_id)
+    start = 0
+    for k in range(idx, -1, -1):
+        if messages[k].get("role") == "user":
+            start = k + 1
+            break
+    end = len(ids)
+    for k in range(idx + 1, len(ids)):
+        if messages[k].get("role") == "user":
+            end = k
+            break
+    return ids[start:end]
+
+
+def _message_has_tool_calls(message: dict | None) -> bool:
+    """True when ``message`` is an assistant message that invoked tools.
+
+    Tool-call messages become per-step Diff buttons (scoped to themselves); the
+    turn-level prose bubble has no tool calls and should aggregate the whole
+    turn instead.
+    """
+    if not message or message.get("role") != "assistant":
+        return False
+    raw = message.get("tool_calls")
+    if not raw:
+        return False
+    try:
+        return len(json.loads(raw)) > 0
+    except (TypeError, ValueError):
+        return True
 
 
 def _search_date(value: str | None, field: str) -> date | None:
@@ -264,7 +309,13 @@ async def get_message_diff(session_id: str, message_id: str):
     if target is None:
         raise HTTPException(status_code=404, detail="Message not found")
 
-    snapshots = await KnowledgeBase.get_session_file_snapshots(session_id, message_id=message_id)
+    # A turn-level prose bubble (assistant reply with no tool calls) is keyed to
+    # its own id, but the turn's file changes live under the tool-call message
+    # ids. Aggregate across the whole turn so its Diff shows every change; a
+    # tool-call step stays scoped to itself to preserve per-step granularity.
+    scope_ids = [message_id] if _message_has_tool_calls(target) else _turn_message_ids(messages, message_id)
+
+    snapshots = await KnowledgeBase.get_session_file_snapshots(session_id, message_ids=scope_ids)
     files = []
     for snap in snapshots:
         files.append({
@@ -279,7 +330,7 @@ async def get_message_diff(session_id: str, message_id: str):
     # Restore-point listings stay metadata-only; the patch is generated at
     # tool time and returned as text, never as raw preimage/postimage bytes.
     restore_rows = await KnowledgeBase.list_restore_points(
-        session_id, message_id=message_id, include_patch=True
+        session_id, message_ids=scope_ids, include_patch=True
     )
     restore_points = [
         {
@@ -339,6 +390,16 @@ async def restore_message_files(
         )
     await _require_session_message(session_id, message_id)
 
+    # Mirror the diff route: a turn-level prose bubble aggregates every restore
+    # point in its turn so "Restore files from this turn" rewinds the whole turn;
+    # a tool-call step stays scoped to itself.
+    from codeassist.session import Session
+
+    session = Session(session_id)
+    messages = await session.get_messages(include_reverted=True)
+    target = next((m for m in messages if m["id"] == message_id), None)
+    scope_ids = [message_id] if _message_has_tool_calls(target) else _turn_message_ids(messages, message_id)
+
     body = body or {}
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Body must be a JSON object")
@@ -354,7 +415,7 @@ async def restore_message_files(
     dry_run = dry_run_value
 
     points = await KnowledgeBase.list_restore_points(
-        session_id, message_id=message_id
+        session_id, message_ids=scope_ids
     )
     by_id = {row["id"]: row for row in points}
     selected = []
