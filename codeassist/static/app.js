@@ -944,7 +944,16 @@ async function loadMessages() {
 function openWorkStep(n, messageId = null, reverted = false) {
     ensureWorkBlock();
     const step = createWorkStep(n);
-    if (messageId != null) step.dataset.messageId = String(messageId);
+    if (messageId != null) {
+        // Attach the Diff-only button keyed to this message id. Call it here,
+        // before dataset.messageId is set, so attachMessageId()'s idempotency
+        // guard (which bails when the id already exists) actually adds actions.
+        // Reload renders steps with no live turn, so applyTurnIds() never runs
+        // for them and they would otherwise get no Diff button -- clicking Diff
+        // on the bubble (keyed to changeless prose) always says
+        // "No file changes recorded", even when the step changed a file.
+        attachMessageId(step, messageId, { diffOnly: true });
+    }
     if (reverted) step.classList.add('reverted');
     workHistoryEl.appendChild(step);
     activeStepEl = step;
