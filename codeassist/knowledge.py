@@ -1190,10 +1190,25 @@ class KnowledgeBase:
         session_id: str,
         message_id: str | None = None,
         limit: int = 200,
+        message_ids: list[str] | None = None,
     ) -> list[dict]:
-        """Get file snapshots for a session, optionally filtered by message."""
+        """Get file snapshots for a session, filtered by one message or many.
+
+        ``message_ids`` aggregates across every message in a turn (the Diff and
+        restore routes use it so the turn-level prose bubble shows all of that
+        turn's file changes, not just the single message its button is keyed to).
+        """
         async with get_db() as db:
-            if message_id:
+            if message_ids:
+                placeholders = ",".join("?" for _ in message_ids)
+                cursor = await db.execute(
+                    f"""SELECT * FROM file_snapshots
+                        WHERE session_id = ? AND message_id IN ({placeholders})
+                        ORDER BY created_at, rowid
+                        LIMIT ?""",
+                    (session_id, *message_ids, limit),
+                )
+            elif message_id:
                 cursor = await db.execute(
                     """SELECT * FROM file_snapshots
                        WHERE session_id = ? AND message_id = ?
@@ -1330,6 +1345,7 @@ class KnowledgeBase:
         message_id: str | None = None,
         limit: int = 200,
         include_patch: bool = False,
+        message_ids: list[str] | None = None,
     ) -> list[dict]:
         """List restore-point metadata, optionally with the computed patch.
 
@@ -1342,7 +1358,15 @@ class KnowledgeBase:
             columns_list.append("patch")
         columns = ", ".join(columns_list)
         async with get_db() as db:
-            if message_id:
+            if message_ids:
+                placeholders = ",".join("?" for _ in message_ids)
+                cursor = await db.execute(
+                    f"SELECT {columns} FROM file_restore_points "
+                    f"WHERE session_id = ? AND message_id IN ({placeholders}) "
+                    "ORDER BY created_at, rowid LIMIT ?",
+                    (session_id, *message_ids, limit),
+                )
+            elif message_id:
                 cursor = await db.execute(
                     f"SELECT {columns} FROM file_restore_points "
                     "WHERE session_id = ? AND message_id = ? "
