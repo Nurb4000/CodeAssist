@@ -58,8 +58,9 @@ CONFIRM_TOOLS = {"write", "edit", "shell", "git"}
 
 # Web-access tools whose activity is surfaced to the optional live web-activity
 # monitor (see Agent._web_activity). Kept explicit so a new network tool is not
-# silently hidden from the monitor.
-WEB_ACTIVITY_TOOLS = {"webfetch", "http", "browser"}
+# silently hidden from the monitor. `screenshot` fetches a URL through Chrome
+# (CDP) and captures it, so like webfetch/http/browser it is a web-access tool.
+WEB_ACTIVITY_TOOLS = {"webfetch", "http", "browser", "screenshot"}
 
 # Cap attached screenshots so one large full-page capture cannot bloat the WS
 # payload for every viewer; larger captures fall back to a text-only row.
@@ -1693,7 +1694,8 @@ class Agent:
         monitor stays silent unless web access actually happens. ``tc`` is a
         ToolCall (completed) or an exception (a tool that raised); ``result`` is
         the same object, used to pull a screenshot out of a `browser` screenshot
-        call for the optional graphical view. ``success`` is derived from it.
+        call or the standalone `screenshot` tool (which fetches a URL through
+        Chrome), for the optional graphical view. ``success`` is derived from it.
         """
         if tc.name not in WEB_ACTIVITY_TOOLS:  # type: ignore[attr-defined]
             return None
@@ -1708,7 +1710,11 @@ class Agent:
         success = not isinstance(result, BaseException) and not getattr(result, "error", False)
 
         image = None
-        if tc.name == "browser" and args.get("action") == "screenshot":  # type: ignore[attr-defined]
+        # The `browser` action="screenshot" and the standalone `screenshot` tool
+        # both return "... at <path>\nURL: <url>", so one parser serves both. The
+        # standalone tool's url is already in args; this only backfills it when
+        # the output carries a page URL and args did not provide one.
+        if tc.name in ("browser", "screenshot"):  # type: ignore[attr-defined]
             image, page_url = _extract_browser_screenshot(getattr(result, "output", "") or "")
             if image is not None and not url:
                 url = page_url
