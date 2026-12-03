@@ -167,9 +167,39 @@ class TestClassifyShellRisk:
         assert _classify_shell_risk("find . -exec rm {} \\;") == "unknown"
         assert _classify_shell_risk("find . -execdir ls {} \\;") == "unknown"
 
+    def test_write_redirection_is_not_readonly(self):
+        """A redirect that mutates a file must not auto-approve as read-only.
+
+        This is the approval-bypass fix: a denied ``write`` tool used to be
+        worked around with ``echo x > f``, which classified as ``readonly``
+        (its leading verb, ``echo``, is on the readonly set) and auto-approved
+        with no confirmation. Any write redirection now classifies destructive.
+        """
+        assert _classify_shell_risk("echo x > f") == "destructive"
+        assert _classify_shell_risk("printf data > f") == "destructive"
+        assert _classify_shell_risk("cat a > b") == "destructive"
+        assert _classify_shell_risk("echo a >> f") == "destructive"
+        assert _classify_shell_risk("git status > out.txt") == "destructive"
+        assert _classify_shell_risk("cmd 2>&1") == "destructive"
+        assert _classify_shell_risk("grep r . | tee out.txt") == "destructive"
+        assert _classify_shell_risk("tee file") == "destructive"
+        assert _classify_shell_risk("tee -a file") == "destructive"
+
+    def test_redirection_inside_string_stays_readonly(self):
+        """A ``>`` inside a quoted string is not a redirect, so it stays readonly."""
+        assert _classify_shell_risk("echo 'a > b'") == "readonly"
+        assert _classify_shell_risk("echo \"use > to redirect\"") == "readonly"
+        assert _classify_shell_risk("echo hi") == "readonly"
+
+    def test_bare_tee_is_not_a_file_mutation(self):
+        """Bare ``tee`` (no filename) only copies stdin to stdout, not a write."""
+        assert _classify_shell_risk("tee") == "unknown"
+
     def test_pipe_with_destructive_tail(self):
-        assert _classify_shell_risk("cat file | tee /etc/passwd") == "unknown"
-        # tee is not in the destructive patterns but the tail isn't readonly
+        # `tee <file>` writes to a file, so the redirect/tee detector classifies
+        # it destructive (before the write-redirection fix it fell through to
+        # "unknown"). Either way it is not readonly and requires confirmation.
+        assert _classify_shell_risk("cat file | tee /etc/passwd") == "destructive"
 
     def test_multiword_readonly(self):
         assert _classify_shell_risk("pip list") == "readonly"

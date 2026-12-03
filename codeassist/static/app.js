@@ -1336,6 +1336,75 @@ function toggleThinking() {
     if (btn) btn.textContent = thinkingVisibility() ? 'Hide thinking' : 'Show thinking';
 }
 
+// ── Web activity monitor (optional live view) ───────────────────────────────
+// Surfaced by Agent._web_activity for webfetch/http/browser tool calls. Opt-in:
+// the panel stays hidden (and receives nothing visible) until toggled on, and
+// the preference persists across reloads like the thinking toggle.
+const WEB_ACTIVITY_KEY = 'codeassist:webActivityVisible';
+const WEB_ACTIVITY_MAX_ROWS = 250;
+
+function webActivityVisible() {
+    return localStorage.getItem(WEB_ACTIVITY_KEY) !== 'hidden';
+}
+
+function setWebActivityVisible(visible) {
+    localStorage.setItem(WEB_ACTIVITY_KEY, visible ? 'shown' : 'hidden');
+    applyWebActivityVisibility();
+}
+
+function applyWebActivityVisibility() {
+    const panel = webActivityPanelEl;
+    if (panel) {
+        if (webActivityVisible()) panel.removeAttribute('hidden');
+        else panel.setAttribute('hidden', '');
+    }
+    const btn = document.getElementById('web-activity-toggle');
+    if (btn) btn.textContent = webActivityVisible() ? 'Hide Web Activity' : 'Show Web Activity';
+}
+
+function appendWebActivityRow(evt) {
+    const log = webActivityLogEl;
+    if (!log) return;
+    if (webActivityEmptyEl) webActivityEmptyEl.style.display = 'none';
+
+    const row = document.createElement('div');
+    row.className = 'web-activity-row ' + (evt.success ? 'wa-ok' : 'wa-error');
+    const time = new Date().toLocaleTimeString();
+    const tool = escapeHtml(String(evt.tool || 'tool'));
+    const method = evt.method ? ' <span class="wa-method">' + escapeHtml(String(evt.method)) + '</span>' : '';
+    const url = evt.url ? escapeHtml(String(evt.url)) : '(no url)';
+    const dur = typeof evt.duration_ms === 'number' ? ' <span class="wa-dur">' + evt.duration_ms + ' ms</span>' : '';
+    row.innerHTML =
+        '<span class="wa-time">' + time + '</span>' +
+        '<span class="wa-tool">' + tool + method + '</span>' +
+        '<span class="wa-url">' + url + dur + '</span>' +
+        '<span class="wa-badge ' + (evt.success ? 'wa-ok-badge' : 'wa-error-badge') + '">' + (evt.success ? 'ok' : 'error') + '</span>';
+    log.appendChild(row);
+
+    // Cap the rows so a long session can't grow the DOM without bound.
+    while (log.childElementCount > WEB_ACTIVITY_MAX_ROWS) {
+        log.removeChild(log.firstChild);
+    }
+    log.scrollTop = log.scrollHeight;
+
+    // Brief live flash on the indicator.
+    const ind = webActivityIndicatorEl;
+    if (ind) {
+        ind.classList.add('wa-live');
+        if (webActivityIndicator._timer) clearTimeout(webActivityIndicator._timer);
+        webActivityIndicator._timer = setTimeout(() => ind.classList.remove('wa-live'), 800);
+    }
+}
+
+function clearWebActivity() {
+    if (webActivityLogEl) webActivityLogEl.innerHTML = '';
+    if (webActivityEmptyEl) webActivityEmptyEl.style.display = '';
+}
+
+function toggleWebActivity() {
+    setWebActivityVisible(!webActivityVisible());
+}
+
 // Build (but don't attach) a single collapsible tool-call block: a one-line
 // always-visible preview ("args → output") plus an expandable body with full
 // args/output. Stable id lets results update this exact call inline.
@@ -3358,6 +3427,8 @@ function connectWS() {
             onToolResult(data.id, data.output);
         } else if (data.type === 'tool_progress') {
             onToolProgress(data);
+        } else if (data.type === 'web_activity') {
+            appendWebActivityRow(data);
         } else if (data.type === 'context') {
             updateContextUsage(data.tokens, data.usage_pct, data.severity, data);
         } else if (data.type === 'compacting') {
@@ -4526,6 +4597,20 @@ if (toggleThinkingBtn) {
     toggleThinkingBtn.addEventListener('click', toggleThinking);
     toggleThinkingBtn.textContent = thinkingVisibility() ? 'Hide thinking' : 'Show thinking';
 }
+
+// ── Web activity monitor wiring ─────────────────────────────────────────────
+const webActivityPanelEl = document.getElementById('web-activity-panel');
+const webActivityLogEl = document.getElementById('web-activity-log');
+const webActivityEmptyEl = document.getElementById('web-activity-empty');
+const webActivityIndicatorEl = document.getElementById('web-activity-indicator');
+const webActivityToggleBtn = document.getElementById('web-activity-toggle');
+const webActivityCloseBtn = document.getElementById('web-activity-close');
+const webActivityClearBtn = document.getElementById('web-activity-clear');
+
+if (webActivityToggleBtn) webActivityToggleBtn.addEventListener('click', toggleWebActivity);
+if (webActivityCloseBtn) webActivityCloseBtn.addEventListener('click', () => setWebActivityVisible(false));
+if (webActivityClearBtn) webActivityClearBtn.addEventListener('click', clearWebActivity);
+applyWebActivityVisibility();
 
 const importBtn = document.getElementById('import-btn');
 if (importBtn) {

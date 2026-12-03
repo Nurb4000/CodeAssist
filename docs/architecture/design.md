@@ -315,6 +315,9 @@ class ShellTool(Tool):
         "workdir": {"type": "string"},
     }
     # Runs via subprocess, captures stdout/stderr, enforces timeout
+    # Risk-classified before confirmation (Agent._classify_shell_risk): read-only
+    # commands auto-approve, while destructive commands and file-mutating
+    # redirections (`>`, `>>`, `tee <file>`, see _shell_mutates_file) require approval.
 ```
 
 #### `glob` - Find files by pattern
@@ -351,6 +354,8 @@ class WebFetchTool(Tool):
         "format": {"type": "string", "enum": ["text", "markdown"], "default": "markdown"},
     }
     # Uses httpx, converts HTML to markdown
+    # On completion the agent loop emits a "web_activity" event (see the WebSocket
+    # protocol) so the optional Web Activity panel can log the URL and status.
 ```
 
 ### 5. System Prompt (`prompts.py`)

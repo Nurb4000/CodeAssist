@@ -155,6 +155,13 @@ omit `delivery` are still treated as `queue`, so older clients keep working.
 // Live PTY output from persistent PTY sessions. `event` is "output", "exit",
 // or "killed".
 {"type": "pty_output", "session_id": "...", "pty_id": "pty_...", "event": "output", "data": "..."}
+
+// Web-access activity for the optional live monitor. Emitted once per
+// webfetch/http/browser tool call with the URL, HTTP method, outcome and
+// duration. Clients render it in the Web Activity panel; the frame is inert for
+// clients that do not use the panel. `success` is a boolean; `status` is "ok"
+// or "error".
+{"type": "web_activity", "tool": "webfetch", "url": "...", "method": "GET", "success": true, "status": "ok", "duration_ms": 273}
 ```
 
 A steer is discarded if the turn is cancelled before its next loop boundary:
