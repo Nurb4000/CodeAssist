@@ -304,19 +304,23 @@ CodeAssist supports a non-destructive staged revert workflow for conversation hi
 - **Redo** — after a committed revert, **Redo** restores the most recently committed reverted
   messages. Starting a new user message on a staged/committed-reverted timeline commits the staged
   revert and clears redo, creating a new branch.
-- **Per-message diff** — click **Diff** on any assistant or user message to open a modal showing a
-  unified git-style patch for each `write`/`edit` tool call recorded for that message: `---`/`+++`
-  headers, `@@` hunk markers, and `+`/`-` lines. The patch is generated when the tool completes from
-  the captured preimage and the file content immediately after the edit; raw file bytes are discarded
-  and never returned by an API. Older sessions recorded before patch generation was added fall back to
-  a short metadata row (path, action, size) instead. Binary edits and identical before/after content
-  have no patch. If a turn made no recorded file changes, the modal reports that no file snapshot diff
-  was recorded.
-- **Restore files from this turn** — when a message has recorded write/edit restore points, the Diff
-  dialog offers a restore action. It first shows a dry-run plan with the files to rewrite/delete, a
-  git-status hint for each, and any conflicts. Restoring is all-or-nothing: if a file changed since
-  the tool wrote it, nothing is changed and you get a conflict error. The action is refused while a
-  turn is running for the session, and paths are confined to the session workspace.
+- **Per-message diff** — click **Diff** on a turn to open a modal showing unified git-style patches
+  for the file changes it made: `---`/`+++` headers, `@@` hunk markers, and `+`/`-` lines. Patches are
+  generated for `write`/`edit` tool calls **and** for files modified through shell or Code Mode
+  redirection (`>>`, `>`, `tee`); the patch is produced when the tool completes from the captured
+  preimage and the file content immediately after the edit, then discarded — raw bytes never leave the
+  server. A turn's prose response aggregates every file change made during that turn (across all its
+  tool calls) into one view, while each individual tool-call step still shows only its own change.
+  Older sessions recorded before patch generation was added fall back to a short metadata row (path,
+  action, size) instead. Binary edits and identical before/after content have no patch. If a turn made
+  no recorded file changes, the modal reports that no file snapshot diff was recorded.
+- **Restore files from this turn** — when a turn has recorded restore points, the Diff dialog offers
+  a restore action. For a turn's prose response it rewinds every file that turn touched; for an
+  individual tool-call step it restores just that step's files. It first shows a dry-run plan with the
+  files to rewrite/delete, a git-status hint for each, and any conflicts. Restoring is all-or-nothing:
+  if a file changed since the tool wrote it, nothing is changed and you get a conflict error. The
+  action is refused while a turn is running for the session, and paths are confined to the session
+  workspace.
 - **Scope note** — staged revert still affects session/message history and agent context. Filesystem
   rollback is the separate, explicit restore action above; simply staging or committing a revert
   does not touch your files.
