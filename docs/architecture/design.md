@@ -356,6 +356,8 @@ class WebFetchTool(Tool):
     # Uses httpx, converts HTML to markdown
     # On completion the agent loop emits a "web_activity" event (see the WebSocket
     # protocol) so the optional Web Activity panel can log the URL and status.
+    # For action="screenshot", the PNG is parsed out of the result and attached to
+    # that event (Agent._extract_browser_screenshot) for the panel's graphical mode.
 ```
 
 ### 5. System Prompt (`prompts.py`)
