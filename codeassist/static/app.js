@@ -1354,12 +1354,17 @@ function setWebActivityVisible(visible) {
 
 function applyWebActivityVisibility() {
     const panel = webActivityPanelEl;
+    const app = document.getElementById('app');
+    const visible = webActivityVisible();
     if (panel) {
-        if (webActivityVisible()) panel.removeAttribute('hidden');
+        if (visible) panel.removeAttribute('hidden');
         else panel.setAttribute('hidden', '');
     }
+    // Flag #app so CSS can reflow: hide the sidebar, push the chat column left,
+    // and give the panel its own column on the right instead of overlaying it.
+    if (app) app.classList.toggle('web-activity-open', visible);
     const btn = document.getElementById('web-activity-toggle');
-    if (btn) btn.textContent = webActivityVisible() ? 'Hide Web Activity' : 'Show Web Activity';
+    if (btn) btn.textContent = visible ? 'Hide Web Activity' : 'Show Web Activity';
 }
 
 // Graphical mode: show attached browser screenshots inline. Opt-in and

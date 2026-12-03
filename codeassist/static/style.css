@@ -2195,6 +2195,26 @@ body.is-working .mode-dot {
     display: none;
 }
 
+/* When the panel is open (#app gets .web-activity-open), reflow around it
+    instead of overlaying the chat: hide the sidebar (and reveal its toggle),
+    then constrain every chat-flow child so the transcript + input sit in a
+    left column and the panel keeps its own right column. No overlap. The
+    480px leaves a hair more than the panel's 460px width so the two never touch. */
+#app.web-activity-open #sidebar {
+    display: none;
+}
+#app.web-activity-open .sidebar-reveal-btn {
+    display: flex;
+}
+#app.web-activity-open #chat-area > *:not(#web-activity-panel) {
+    max-width: calc(100% - 480px);
+}
+/* The compose box is normally centered (margin: 0 auto); un-center it so the
+   width constraint keeps it in the left column instead of straddling the panel. */
+#app.web-activity-open #input-area {
+    margin: 0;
+}
+
 .web-activity-header {
     display: flex;
     align-items: center;
