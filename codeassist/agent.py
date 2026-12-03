@@ -56,6 +56,11 @@ _RESTORE_MESSAGE_ID: ContextVar[str | None] = ContextVar(
 # TODO: Remove once all callers have migrated to the permission system.
 CONFIRM_TOOLS = {"write", "edit", "shell", "git"}
 
+# Web-access tools whose activity is surfaced to the optional live web-activity
+# monitor (see Agent._web_activity). Kept explicit so a new network tool is not
+# silently hidden from the monitor.
+WEB_ACTIVITY_TOOLS = {"webfetch", "http", "browser"}
+
 # Upper bound on how long a tool confirmation may go unanswered before it is
 # treated as a denial. Without this, `wait_for_confirm` awaits an asyncio.Event
 # forever, so a client that requests a confirmation but never answers (e.g. it
@@ -209,6 +214,11 @@ def _classify_shell_risk(command: str) -> str:
 
     # All segments must be read-only for the whole command to be read-only
     for seg in segments:
+        # A write redirection (>, >>, N>, &>) or `tee file` mutates the
+        # filesystem even when the leading verb is benign (e.g. `echo x > f`),
+        # so it must not auto-approve as read-only.
+        if _shell_mutates_file(seg):
+            return "destructive"
         seg_parts = seg.split()
         seg_base = seg_parts[0] if seg_parts else ""
         if seg_base in _READONLY_SHELL_COMMANDS or seg in _READONLY_SHELL_COMMANDS:
@@ -224,6 +234,47 @@ def _classify_shell_risk(command: str) -> str:
         return "unknown"
 
     return "readonly"
+
+
+def _shell_mutates_file(command: str) -> bool:
+    """Whether a shell command writes to the filesystem via a redirect or ``tee``.
+
+    Used by :func:`_classify_shell_risk` so a command whose leading verb is
+    benign but that still mutates a file (``echo x > f``, ``cat a > b``,
+    ``tee file``) is not auto-approved as read-only. Quote-aware: a ``>`` inside
+    a string literal does not count, so ``echo 'a > b'`` stays read-only.
+
+    This closes the approval-bypass where a denied ``write`` tool was worked
+    around with a shell redirect: such a command used to classify as
+    ``readonly`` (its leading verb, ``echo``/``cat``, is on the readonly set)
+    and auto-approve with no confirmation.
+    """
+    import re as _re
+
+    # Drop quoted spans so a literal ``>`` inside a string isn't treated as a
+    # redirect. Order matters: double first, then single, so an escaped quote
+    # inside one style is not miscounted.
+    unquoted = _re.sub(r'"[^"]*"', ' ', command)
+    unquoted = _re.sub(r"'[^']*'", ' ', unquoted)
+
+    # Write redirections at a token boundary: > >> N> N>> &> N>&M N<>. The
+    # leading class keeps ``->`` / ``=>`` (not redirects) from matching.
+    if _re.search(r'(?:^|[\s|;&(])\d*(?:>>?|&>|>&[>&]|<>)', unquoted):
+        return True
+
+    # ``tee`` followed by a filename argument (flags like -a/--append allowed).
+    # Bare ``tee`` (no argument) only copies stdin to stdout, so it is not a
+    # file mutation and must not be flagged.
+    tokens = unquoted.split()
+    for i, tok in enumerate(tokens):
+        if tok == 'tee':
+            for j in range(i + 1, len(tokens)):
+                if tokens[j].startswith('-'):
+                    continue
+                return True
+            break
+
+    return False
 
 
 # Session-scoped trust flags, keyed by session id. "Trust for this session"
@@ -1590,6 +1641,33 @@ class Agent:
         if self._trust_all_active():
             return "allow"
         return await permission_manager.check_permission(tool_name, file_path, self.agent_ruleset)
+
+    def _web_activity(self, tc, success: bool, duration_ms: int | None = None) -> "AgentEvent | None":
+        """Build a `web_activity` event for a completed web tool call, or None.
+
+        Emitted so the optional real-time web-activity panel can show which URLs
+        the agent hit and their outcome. Returns None for non-web tools, so the
+        monitor stays silent unless web access actually happens. ``tc`` is a
+        ToolCall (completed) or an exception (a tool that raised); ``success`` is
+        derived from it at the call site.
+        """
+        if tc.name not in WEB_ACTIVITY_TOOLS:  # type: ignore[attr-defined]
+            return None
+        args = tc.arguments or {}  # type: ignore[attr-defined]
+        url = args.get("url") or args.get("endpoint") or args.get("address")
+        # `http` carries an explicit method; `browser` identifies the action
+        # (open/wait_for/screenshot/...) instead.
+        hint = args.get("method")
+        if tc.name == "browser" and not hint:  # type: ignore[attr-defined]
+            hint = args.get("action")  # type: ignore[attr-defined]
+        return AgentEvent("web_activity", {
+            "tool": tc.name,
+            "url": url,
+            "method": hint,
+            "success": bool(success),
+            "status": "ok" if success else "error",
+            "duration_ms": duration_ms,
+        })
 
     async def _confirmation_required(self, tool_name: str, arguments: dict, perm_action: str) -> bool:
         """Decide whether a tool call needs a user confirmation prompt.
@@ -3201,12 +3279,18 @@ class Agent:
                         yield AgentEvent("tool_result", {
                             "id": tc.id, "name": tc.name, "output": truncated_err,
                         })
+                        wa = self._web_activity(tc, False)
+                        if wa is not None:
+                            yield wa
 
                     plan_mutated = False
                     for tc, result, truncated, duration_ms in completed:
                         await self.session.add_message("tool", content=truncated, tool_call_id=tc.id)
                         self._messages_dirty = True
                         yield AgentEvent("tool_result", {"id": tc.id, "name": tc.name, "output": truncated})
+                        wa = self._web_activity(tc, not result.error, duration_ms)
+                        if wa is not None:
+                            yield wa
                         try:
                             await KnowledgeBase.log_tool_execution(
                                 session_id=self.session.id,

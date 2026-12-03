@@ -248,6 +248,18 @@ to expand or collapse it individually.
 A global toggle in the **sidebar footer** ("Show thinking" / "Hide thinking") flips every thinking
 block at once. Your choice is remembered (in `localStorage`) across page loads.
 
+## Web Activity monitor
+
+An optional live panel watches the web that each `webfetch`, `http` and `browser` call makes. Open
+it from the **Web Activity** toggle in the sidebar footer; the panel stays closed by default, so it
+takes no space until you want it, and your open/close choice is remembered (in `localStorage`)
+across page loads.
+
+While it is open, every web call appears as a row — tool, URL, HTTP method, duration and an
+ok/error badge — as soon as it completes, and a green live dot flashes on each new entry. Use
+**Clear** to empty the log. It is a read-only audit view: nothing in it is clickable or editable,
+and it does not affect how the calls run.
+
 ## Context checkpoints and resuming
 
 Long conversations can outgrow the model's context window. CodeAssist summarizes the older part of

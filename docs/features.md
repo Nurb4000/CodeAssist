@@ -39,9 +39,11 @@ The default registry exposes <!-- COUNT:tools -->36<!-- /COUNT:tools --> tools; 
 
 - Playwright-backed `browser` tool (snapshot/click/fill/console/network) with loopback/LAN/public access policy, plus screenshots and vision-based image analysis.
 - `musicgen` talks to an external ACE-Step synthesis server; the `music` and `imagegen` skills produce structured prompts/payloads.
+- An optional **Web Activity** monitor (toggle in the sidebar footer) streams the URLs each `webfetch`/`http`/`browser` call hits and their status in real time, so you can watch and audit web access as it happens. See [Web Activity monitor](user-guide.md#web-activity-monitor).
 
 ## Administration and safety
 
 - Admin Settings (LLM, permissions, tools, agents, remote test VM, automations), a Tool Manager with security scanning, and optional unattended jobs.
 - Workspace path validation, SSRF protection, password auth (including WebSocket subprotocol), read-only worker daemon, and `test_runner` with a remote VM target and local fallback.
 - Configuration precedence, Docker file authority and secret handling are covered in [Configuration](configuration.md).
+- Shell commands that mutate files through redirection (`>`, `>>`, `tee <file>`) are classified destructive and require confirmation, closing the path where a denied `write` could be worked around by writing the same file through the `shell` tool. Read-only shell commands still auto-approve.
