@@ -260,6 +260,11 @@ ok/error badge — as soon as it completes, and a green live dot flashes on each
 **Clear** to empty the log. It is a read-only audit view: nothing in it is clickable or editable,
 and it does not affect how the calls run.
 
+Toggle **Graphical** (next to Clear) to also render screenshots inline. When the `browser` tool
+captures a page, that PNG appears beneath the matching row — hidden by default, revealed only in
+graphical mode — so you can watch what pages actually show as the agent drives them. Images are
+capped in size and the count is bounded like the text rows.
+
 ## Context checkpoints and resuming
 
 Long conversations can outgrow the model's context window. CodeAssist summarizes the older part of

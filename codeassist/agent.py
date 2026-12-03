@@ -61,6 +61,49 @@ CONFIRM_TOOLS = {"write", "edit", "shell", "git"}
 # silently hidden from the monitor.
 WEB_ACTIVITY_TOOLS = {"webfetch", "http", "browser"}
 
+# Cap attached screenshots so one large full-page capture cannot bloat the WS
+# payload for every viewer; larger captures fall back to a text-only row.
+_MAX_WEB_SCREENSHOT_BYTES = 1_000_000
+
+
+def _extract_browser_screenshot(output: str):
+    """Parse a `browser screenshot` result for its PNG path and page URL.
+
+    The tool returns text shaped like::
+
+        **Screenshot saved** (name, xKB) at <path>
+        URL: <page url>
+
+    Returns ``(image_dict, page_url)`` where ``image_dict`` is a JSON-safe
+    ``{"data": "data:image/png;base64,...", "name": ..., "size_kb": ...}``, or
+    ``(None, page_url)`` when the output does not match / the image is missing,
+    too large, or unreadable (the row then renders text-only).
+    """
+    import base64 as _base64
+    import re as _re
+
+    if not output:
+        return None, None
+    m = _re.search(r"at\s+(?P<path>.+?)\s*\nURL:\s*(?P<url>.+)", output, _re.DOTALL)
+    if not m:
+        return None, ""
+    path = m.group("path").strip()
+    page_url = m.group("url").strip()
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None, page_url
+    if len(data) > _MAX_WEB_SCREENSHOT_BYTES:
+        return None, page_url
+    return (
+        {
+            "data": "data:image/png;base64," + _base64.b64encode(data).decode("ascii"),
+            "name": Path(path).name,
+            "size_kb": round(len(data) / 1024, 1),
+        },
+        page_url,
+    )
+
 # Upper bound on how long a tool confirmation may go unanswered before it is
 # treated as a denial. Without this, `wait_for_confirm` awaits an asyncio.Event
 # forever, so a client that requests a confirmation but never answers (e.g. it
@@ -1642,14 +1685,15 @@ class Agent:
             return "allow"
         return await permission_manager.check_permission(tool_name, file_path, self.agent_ruleset)
 
-    def _web_activity(self, tc, success: bool, duration_ms: int | None = None) -> "AgentEvent | None":
+    def _web_activity(self, tc, result, duration_ms: int | None = None) -> "AgentEvent | None":
         """Build a `web_activity` event for a completed web tool call, or None.
 
         Emitted so the optional real-time web-activity panel can show which URLs
         the agent hit and their outcome. Returns None for non-web tools, so the
         monitor stays silent unless web access actually happens. ``tc`` is a
-        ToolCall (completed) or an exception (a tool that raised); ``success`` is
-        derived from it at the call site.
+        ToolCall (completed) or an exception (a tool that raised); ``result`` is
+        the same object, used to pull a screenshot out of a `browser` screenshot
+        call for the optional graphical view. ``success`` is derived from it.
         """
         if tc.name not in WEB_ACTIVITY_TOOLS:  # type: ignore[attr-defined]
             return None
@@ -1660,14 +1704,26 @@ class Agent:
         hint = args.get("method")
         if tc.name == "browser" and not hint:  # type: ignore[attr-defined]
             hint = args.get("action")  # type: ignore[attr-defined]
-        return AgentEvent("web_activity", {
+
+        success = not isinstance(result, BaseException) and not getattr(result, "error", False)
+
+        image = None
+        if tc.name == "browser" and args.get("action") == "screenshot":  # type: ignore[attr-defined]
+            image, page_url = _extract_browser_screenshot(getattr(result, "output", "") or "")
+            if image is not None and not url:
+                url = page_url
+
+        payload = {
             "tool": tc.name,
             "url": url,
             "method": hint,
-            "success": bool(success),
+            "success": success,
             "status": "ok" if success else "error",
             "duration_ms": duration_ms,
-        })
+        }
+        if image is not None:
+            payload["image"] = image
+        return AgentEvent("web_activity", payload)
 
     async def _confirmation_required(self, tool_name: str, arguments: dict, perm_action: str) -> bool:
         """Decide whether a tool call needs a user confirmation prompt.
@@ -3279,7 +3335,7 @@ class Agent:
                         yield AgentEvent("tool_result", {
                             "id": tc.id, "name": tc.name, "output": truncated_err,
                         })
-                        wa = self._web_activity(tc, False)
+                        wa = self._web_activity(tc, exc)
                         if wa is not None:
                             yield wa
 
@@ -3288,7 +3344,7 @@ class Agent:
                         await self.session.add_message("tool", content=truncated, tool_call_id=tc.id)
                         self._messages_dirty = True
                         yield AgentEvent("tool_result", {"id": tc.id, "name": tc.name, "output": truncated})
-                        wa = self._web_activity(tc, not result.error, duration_ms)
+                        wa = self._web_activity(tc, result, duration_ms)
                         if wa is not None:
                             yield wa
                         try:

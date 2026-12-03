@@ -1362,6 +1362,27 @@ function applyWebActivityVisibility() {
     if (btn) btn.textContent = webActivityVisible() ? 'Hide Web Activity' : 'Show Web Activity';
 }
 
+// Graphical mode: show attached browser screenshots inline. Opt-in and
+// persisted like the panel-visible preference; off by default so the log stays
+// a lightweight text audit unless the developer wants to watch pages live.
+const WEB_ACTIVITY_GRAPHICAL_KEY = 'codeassist:webActivityGraphical';
+
+function webActivityGraphical() {
+    return localStorage.getItem(WEB_ACTIVITY_GRAPHICAL_KEY) === 'on';
+}
+
+function setWebActivityGraphical(on) {
+    localStorage.setItem(WEB_ACTIVITY_GRAPHICAL_KEY, on ? 'on' : 'off');
+    applyWebActivityGraphical();
+}
+
+function applyWebActivityGraphical() {
+    const panel = webActivityPanelEl;
+    if (panel) panel.classList.toggle('web-activity-graphical', webActivityGraphical());
+    const btn = document.getElementById('web-activity-graphical-toggle');
+    if (btn) btn.textContent = webActivityGraphical() ? 'Graphical: on' : 'Graphical: off';
+}
+
 function appendWebActivityRow(evt) {
     const log = webActivityLogEl;
     if (!log) return;
@@ -1374,11 +1395,19 @@ function appendWebActivityRow(evt) {
     const method = evt.method ? ' <span class="wa-method">' + escapeHtml(String(evt.method)) + '</span>' : '';
     const url = evt.url ? escapeHtml(String(evt.url)) : '(no url)';
     const dur = typeof evt.duration_ms === 'number' ? ' <span class="wa-dur">' + evt.duration_ms + ' ms</span>' : '';
+    // A browser screenshot arrives as a base64 data URL; render it below the
+    // metadata. Hidden by CSS unless graphical mode is on (see style.css).
+    const imgHtml = evt.image
+        ? '<div class="wa-img-wrap"><img src="' + evt.image.data + '" alt="' + escapeHtml(String(evt.image.name || 'screenshot')) + '" loading="lazy"></div>'
+        : '';
     row.innerHTML =
-        '<span class="wa-time">' + time + '</span>' +
-        '<span class="wa-tool">' + tool + method + '</span>' +
-        '<span class="wa-url">' + url + dur + '</span>' +
-        '<span class="wa-badge ' + (evt.success ? 'wa-ok-badge' : 'wa-error-badge') + '">' + (evt.success ? 'ok' : 'error') + '</span>';
+        '<div class="wa-row-main">' +
+            '<span class="wa-time">' + time + '</span>' +
+            '<span class="wa-tool">' + tool + method + '</span>' +
+            '<span class="wa-url">' + url + dur + '</span>' +
+            '<span class="wa-badge ' + (evt.success ? 'wa-ok-badge' : 'wa-error-badge') + '">' + (evt.success ? 'ok' : 'error') + '</span>' +
+        '</div>' +
+        imgHtml;
     log.appendChild(row);
 
     // Cap the rows so a long session can't grow the DOM without bound.
@@ -1391,8 +1420,8 @@ function appendWebActivityRow(evt) {
     const ind = webActivityIndicatorEl;
     if (ind) {
         ind.classList.add('wa-live');
-        if (webActivityIndicator._timer) clearTimeout(webActivityIndicator._timer);
-        webActivityIndicator._timer = setTimeout(() => ind.classList.remove('wa-live'), 800);
+        if (webActivityIndicatorEl._timer) clearTimeout(webActivityIndicatorEl._timer);
+        webActivityIndicatorEl._timer = setTimeout(() => ind.classList.remove('wa-live'), 800);
     }
 }
 
@@ -4606,11 +4635,14 @@ const webActivityIndicatorEl = document.getElementById('web-activity-indicator')
 const webActivityToggleBtn = document.getElementById('web-activity-toggle');
 const webActivityCloseBtn = document.getElementById('web-activity-close');
 const webActivityClearBtn = document.getElementById('web-activity-clear');
+const webActivityGraphicalBtn = document.getElementById('web-activity-graphical-toggle');
 
 if (webActivityToggleBtn) webActivityToggleBtn.addEventListener('click', toggleWebActivity);
 if (webActivityCloseBtn) webActivityCloseBtn.addEventListener('click', () => setWebActivityVisible(false));
 if (webActivityClearBtn) webActivityClearBtn.addEventListener('click', clearWebActivity);
+if (webActivityGraphicalBtn) webActivityGraphicalBtn.addEventListener('click', () => setWebActivityGraphical(!webActivityGraphical()));
 applyWebActivityVisibility();
+applyWebActivityGraphical();
 
 const importBtn = document.getElementById('import-btn');
 if (importBtn) {

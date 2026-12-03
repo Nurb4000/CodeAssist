@@ -2255,16 +2255,39 @@ body.is-working .mode-dot {
 
 .web-activity-row {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    flex-direction: column;
     padding: 3px 6px;
     border-radius: 6px;
+}
+/* Metadata line: time / tool+method / url / status badge, laid out as a row. */
+.wa-row-main {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
     white-space: nowrap;
     overflow: hidden;
 }
 .web-activity-row:not(:last-child) { border-bottom: 1px solid var(--border); }
 .web-activity-row.wa-ok { border-left: 3px solid var(--green); }
 .web-activity-row.wa-error { border-left: 3px solid var(--red); }
+/* Attached browser screenshot, shown below the metadata only in graphical mode. */
+.wa-img-wrap {
+    width: 100%;
+    margin-top: 6px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    display: none;
+}
+.wa-img-wrap img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+/* Reveal screenshots when graphical mode is enabled on the panel. */
+.web-activity-graphical .wa-img-wrap { display: block; }
 
 .wa-time { color: var(--text-muted); flex: 0 0 auto; }
 .wa-tool { color: var(--accent); font-weight: 600; flex: 0 0 auto; }
