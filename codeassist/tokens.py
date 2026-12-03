@@ -1,9 +1,34 @@
 """Token counting and context window management."""
 
+import hashlib
 import json
 import logging
+import os
 from collections import OrderedDict
 from typing import Any
+
+# Bundle the tiktoken encoding inside this package (see tiktoken_cache/) and point
+# tiktoken's cache at it so token counting never reaches the network. tiktoken keys
+# cached files by sha1(encoding_url), so the bundled file is named accordingly.
+_TIKTOKEN_ENCODING_URL = (
+    "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
+)
+_TIKTOKEN_CACHE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "tiktoken_cache"
+)
+os.environ["TIKTOKEN_CACHE_DIR"] = _TIKTOKEN_CACHE_DIR
+
+# Verify the bundled encoding is present so we fail loudly (instead of silently
+# reaching out to the network) if it is ever missing.
+_tiktoken_cache_file = os.path.join(
+    _TIKTOKEN_CACHE_DIR, hashlib.sha1(_TIKTOKEN_ENCODING_URL.encode()).hexdigest()
+)
+if not os.path.exists(_tiktoken_cache_file):
+    raise RuntimeError(
+        f"Missing bundled tiktoken encoding at {_tiktoken_cache_file}. "
+        "Restore it (see codeassist/tiktoken_cache/README.md) or run "
+        "scripts/fetch_tiktoken.py cl100k_base."
+    )
 
 import tiktoken
 
