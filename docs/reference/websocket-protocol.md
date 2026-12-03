@@ -157,15 +157,16 @@ omit `delivery` are still treated as `queue`, so older clients keep working.
 {"type": "pty_output", "session_id": "...", "pty_id": "pty_...", "event": "output", "data": "..."}
 
 // Web-access activity for the optional live monitor. Emitted once per
-// webfetch/http/browser tool call with the URL, HTTP method, outcome and
-// duration. Clients render it in the Web Activity panel; the frame is inert for
-// clients that do not use the panel. `success` is a boolean; `status` is "ok"
-// or "error".
+// webfetch/http/browser/screenshot tool call with the URL, HTTP method, outcome
+// and duration. Clients render it in the Web Activity panel; the frame is inert
+// for clients that do not use the panel. `success` is a boolean; `status` is
+// "ok" or "error".
 {"type": "web_activity", "tool": "webfetch", "url": "...", "method": "GET", "success": true, "status": "ok", "duration_ms": 273}
 
-// For a `browser screenshot` call the event also carries an attached PNG so the
-// panel's graphical mode can show it inline. `image.data` is a base64 data URL;
-// `name`/`size_kb` are for labeling. Absent for every other call.
+// For a `browser screenshot` call (and the standalone `screenshot` tool, which
+// also fetches a URL through Chrome) the event also carries an attached PNG so
+// the panel's graphical mode can show it inline. `image.data` is a base64 data
+// URL; `name`/`size_kb` are for labeling. Absent for every other call.
 {"type": "web_activity", "tool": "browser", "url": "...", "method": "screenshot", "success": true, "status": "ok", "duration_ms": 410, "image": {"data": "data:image/png;base64,...", "name": "browser_1.png", "size_kb": 88.2}}
 ```
 

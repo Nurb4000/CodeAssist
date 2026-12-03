@@ -12,6 +12,7 @@ from codeassist.agent import (
     SESSION_TRUST,
     Agent,
     _classify_shell_risk,
+    _extract_browser_screenshot,
     _loop_event,
     _LoopDetector,
     _restates,
@@ -243,6 +244,111 @@ class TestClassifyShellRisk:
         than leave the command unexamined."""
         deep = "$(" * 20 + "ls" + ")" * 20
         assert _classify_shell_risk(f"echo {deep}") == "unknown"
+
+
+class TestWebActivityMonitor:
+    """``_web_activity`` surfaces webfetch/http/browser/screenshot activity to the
+    optional live monitor, and attaches browser/screenshot captures for the
+    graphical view. The standalone ``screenshot`` tool fetches a URL through
+    Chrome, so it is a web-access tool too and must be tracked."""
+
+    _TINY_PNG = bytes.fromhex("89504e470d0a1a0a") + b"\x00" * 40
+
+    def _write_png(self, tmp_path, name="cap.png"):
+        p = tmp_path / name
+        p.write_bytes(self._TINY_PNG)
+        return str(p)
+
+    # -- _extract_browser_screenshot -------------------------------------------
+
+    def test_extractor_parses_path_and_url(self, tmp_path):
+        path = self._write_png(tmp_path, "browser_1.png")
+        out = "**Screenshot saved** (browser_1.png, 0.1KB) at %s\nURL: https://example.com/page" % path
+        image, page_url = _extract_browser_screenshot(out)
+        assert page_url == "https://example.com/page"
+        assert image is not None
+        assert image["name"] == "browser_1.png"
+        assert image["data"].startswith("data:image/png;base64,")
+
+    def test_extractor_no_match_returns_none(self):
+        image, page_url = _extract_browser_screenshot("tool failed for reasons")
+        assert image is None
+        assert page_url == ""
+
+    def test_extractor_oversized_returns_url_only(self, tmp_path):
+        import codeassist.agent as agent_mod
+        path = self._write_png(tmp_path, "big.png")
+        out = "at %s\nURL: https://example.com" % path
+        old = agent_mod._MAX_WEB_SCREENSHOT_BYTES
+        agent_mod._MAX_WEB_SCREENSHOT_BYTES = 4
+        try:
+            image, page_url = _extract_browser_screenshot(out)
+        finally:
+            agent_mod._MAX_WEB_SCREENSHOT_BYTES = old
+        assert image is None
+        assert page_url == "https://example.com"
+
+    # -- _web_activity ----------------------------------------------------------
+
+    def test_webfetch_success_emits_without_image(self, agent):
+        tc = ToolCall(id="t1", name="webfetch", arguments={"url": "https://a.com"})
+        res = ToolResult(output="<html>ok</html>", error=False)
+        ev = agent._web_activity(tc, res, 123)
+        assert ev is not None and ev.type == "web_activity"
+        assert ev.data["tool"] == "webfetch"
+        assert ev.data["url"] == "https://a.com"
+        assert ev.data["status"] == "ok"
+        assert "image" not in ev.data
+
+    def test_browser_open_error_emits_error_row(self, agent):
+        tc = ToolCall(id="t2", name="browser", arguments={"action": "open", "url": "https://a.com"})
+        res = ToolResult(output="Error: URL rejected: Public URLs are disabled", error=True)
+        ev = agent._web_activity(tc, res, 478)
+        assert ev is not None
+        assert ev.data["tool"] == "browser"
+        assert ev.data["method"] == "open"
+        assert ev.data["url"] == "https://a.com"
+        assert ev.data["status"] == "error"
+
+    def test_browser_screenshot_attaches_image(self, agent, tmp_path):
+        path = self._write_png(tmp_path, "cap.png")
+        tc = ToolCall(id="t3", name="browser", arguments={"action": "screenshot", "url": "https://a.com"})
+        res = ToolResult(output="**Screenshot saved** (cap.png, 0.1KB) at %s\nURL: https://a.com" % path, error=False)
+        ev = agent._web_activity(tc, res, 410)
+        assert ev is not None
+        assert ev.data["tool"] == "browser"
+        assert "image" in ev.data
+        assert ev.data["image"]["data"].startswith("data:image/png;base64,")
+
+    def test_screenshot_tool_tracks_url_and_image(self, agent, tmp_path):
+        path = self._write_png(tmp_path, "screenshot_20261203_205200.png")
+        out = ("**Screenshot saved** (screenshot_20261203_205200.png, 0.1MB) at %s\n"
+               "URL: https://zcola.instaview.com/\n\n"
+               "Error: Path '%s' is outside the workspace '.'.") % (path, path)
+        tc = ToolCall(id="t4", name="screenshot", arguments={"url": "https://zcola.instaview.com/", "analyze": True})
+        res = ToolResult(output=out, error=False)
+        ev = agent._web_activity(tc, res, 1367)
+        assert ev is not None
+        assert ev.data["tool"] == "screenshot"
+        assert ev.data["url"] == "https://zcola.instaview.com/"
+        assert ev.data["status"] == "ok"
+        assert "image" in ev.data
+        assert ev.data["image"]["name"] == "screenshot_20261203_205200.png"
+
+    def test_screenshot_tool_without_url_emits_text_only(self, agent, tmp_path):
+        path = self._write_png(tmp_path, "local.png")
+        tc = ToolCall(id="t5", name="screenshot", arguments={"capture_local_app": True})
+        res = ToolResult(output="**Screenshot saved** (local.png, 0.0KB) at %s" % path, error=False)
+        ev = agent._web_activity(tc, res, 100)
+        assert ev is not None
+        assert ev.data["tool"] == "screenshot"
+        assert ev.data["url"] is None
+        assert "image" not in ev.data
+
+    def test_non_web_tool_returns_none(self, agent):
+        tc = ToolCall(id="t6", name="write", arguments={"path": "f.txt", "content": "x"})
+        res = ToolResult(output="wrote f.txt", error=False)
+        assert agent._web_activity(tc, res, 10) is None
 
 
 class TestAgentInit:

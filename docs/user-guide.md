@@ -250,7 +250,8 @@ block at once. Your choice is remembered (in `localStorage`) across page loads.
 
 ## Web Activity monitor
 
-An optional live panel watches the web that each `webfetch`, `http` and `browser` call makes. Open
+An optional live panel watches the web that each `webfetch`, `http`, `browser` and standalone
+`screenshot` call makes. Open
 it from the **Web Activity** toggle in the sidebar footer; the panel stays closed by default, so it
 takes no space until you want it, and your open/close choice is remembered (in `localStorage`)
 across page loads.
