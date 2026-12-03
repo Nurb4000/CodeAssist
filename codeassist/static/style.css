@@ -2188,6 +2188,12 @@ body.is-working .mode-dot {
     z-index: 25;
     overflow: hidden;
 }
+/* JS toggles visibility by setting the `hidden` attribute, but the base rule's
+   display:flex (class specificity) beats the browser's UA [hidden] rule. This
+   explicit [hidden] selector (class + attribute) wins and actually hides it. */
+.web-activity-panel[hidden] {
+    display: none;
+}
 
 .web-activity-header {
     display: flex;
