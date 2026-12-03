@@ -6,7 +6,7 @@ for every setting see [Configuration](configuration.md).
 
 ## Work in your codebase
 
-- Read, write and edit files in the scoped workspace, with stale-edit detection and per-turn restore points.
+- Read, write and edit files in the scoped workspace, with stale-edit detection and per-turn restore points; file edits made through shell or Code Mode redirection (`>>`, `>`, `tee`) are captured as well.
 - Search code with `glob` / `grep`, find definitions with `symbol_search` or an LSP server, and apply atomic unified patches.
 - Use `git` (including worktrees) and `fossil`; run shell commands, background processes and persistent PTY sessions.
 - Manage containers with `docker` and dependencies with `package_manager`.
@@ -17,7 +17,7 @@ The default registry exposes <!-- COUNT:tools -->36<!-- /COUNT:tools --> tools; 
 
 - Streamed replies, tool confirmations, thinking blocks, live telemetry, and theme/keybind customization.
 - **Queue** a follow-up for the end of the turn or **Steer** it in at the next safe boundary; mid-turn controls are deferred until the server is idle.
-- **Diff** / **Revert here** on each completed turn, with staged revert, redo and file restore.
+- **Diff** / **Revert here** on each completed turn. The turn's **Diff** aggregates every file change it made (write, edit, and shell/execute redirections) into one view; individual tool-call steps keep their own per-step diff, with staged revert, redo and file restore.
 - Headless `codeassist run` (text/JSON) and an ACP stdio adapter; see [Headless CLI and ACP](user-guide.md#headless-cli-and-acp).
 
 ## Context and recovery
