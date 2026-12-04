@@ -1,4 +1,12 @@
-fastapi>=0.110.0
+# Pinned to a verified-compatible pair. FastAPI 0.165.1's native-telemetry
+# middleware calls opentelemetry._logs.get_logger("fastapi", version,
+# logger_provider, schema_url=...) with logger_provider as a 3rd POSITIONAL arg.
+# opentelemetry-api >=1.45 made those args keyword-only, so every HTTP request
+# 500s (TypeError: get_logger() takes 1 positional argument but 3 positional).
+# 1.44.0 keeps the positional form FastAPI 0.165.1 expects. Unpinned >= constraints
+# let a rebuild resolve fastapi 0.165.1 + otel-api 1.46.0 and silently break the app.
+fastapi==0.165.1
+opentelemetry-api==1.44.0
 uvicorn[standard]>=0.29.0
 websockets>=12.0
 openai>=1.30.0

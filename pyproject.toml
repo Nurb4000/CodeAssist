@@ -8,7 +8,10 @@ version = "1.0.0"
 description = "AI coding assistant for local development with MCP, skills, plugins, and LSP support"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.110.0",
+    "fastapi==0.165.1",
+    # Keep the same opentelemetry-api as requirements.txt: FastAPI 0.165.1's
+    # telemetry needs the positional get_logger signature that 1.44.0 provides.
+    "opentelemetry-api==1.44.0",
     "uvicorn[standard]>=0.29.0",
     "websockets>=12.0",
     "openai>=1.30.0",
