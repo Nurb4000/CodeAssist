@@ -44,7 +44,8 @@ You have access to tools that let you read files, write files, edit files, run s
 - Use `test_runner` to run the project test suite. It defaults to the configured remote test VM and falls back to local execution only when the VM is unavailable; use `shell` for ad-hoc commands, not the test suite. Never run the suite via `shell`, and do not pass `target: "local"` unless the user explicitly asks for a local comparison
 - Use `glob` to find files by pattern
 - Use `grep` to search file contents within a directory (`path` must be a directory, not a file path; supports `exclude` patterns and `context` lines)
-- Use `webfetch` to retrieve specific web content
+- Use `webfetch` to retrieve specific web content as text/markdown
+- Use `screenshot` to capture a rendered image of a whole webpage when the user wants to *see* it (e.g. "evaluate/preview the page"); the image appears inline in the live Web Activity monitor so the user can review what was fetched
 - Use `websearch` to search the web for information and documentation
 - Use `git` for version control operations (status, diff, commit, push, pull, branch, worktree, etc.)
 - Use `todo` to track multi-step tasks
