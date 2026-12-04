@@ -20,9 +20,19 @@ from codeassist.worker_registry import worker_registry
 try:  # pragma: no cover - defensive; aiosqlite is always present in the suite
     import aiosqlite.core as _aiocore
 
+    # Capture the originals BEFORE we reassign them below. The resilient
+    # wrappers reference these module globals by name at call time, so they must
+    # point at the real aiosqlite implementations -- not at themselves. Assigning
+    # ``_aiocore.set_result = _resilient_set_result`` first would make the wrapper
+    # recurse forever (each call re-enters itself via ``_aiocore.set_result``),
+    # never resolving the future and parking its waiter on a closed loop -> the
+    # suite hangs instead of tearing down cleanly.
+    _orig_set_result = _aiocore.set_result
+    _orig_set_exception = _aiocore.set_exception
+
     def _resilient_set_result(fut, result):
         try:
-            _aiocore.set_result(fut, result)
+            _orig_set_result(fut, result)
         except RuntimeError:
             # Loop closed between scheduling and running this callback; mark the
             # future done without re-raising so no unhandled exception escapes.
@@ -33,7 +43,7 @@ try:  # pragma: no cover - defensive; aiosqlite is always present in the suite
 
     def _resilient_set_exception(fut, exc):
         try:
-            _aiocore.set_exception(fut, exc)
+            _orig_set_exception(fut, exc)
         except RuntimeError:
             try:
                 fut.set_exception(exc)
