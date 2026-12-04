@@ -760,6 +760,9 @@ async function createSessionNow() {
         clearPlanDisplay();
         await loadSessions();
         showWelcome();
+        // Web activity is a live, per-session audit: a brand-new session starts
+        // with an empty log. The open/closed preference stays in localStorage.
+        clearWebActivity();
         connectWS();
     } catch (e) {
         // A failed create (server 500, network blip) used to reject unhandled in
@@ -811,6 +814,8 @@ async function runSwitch(id) {
     if (isStreaming || id !== currentSessionId) return;
     await loadMessages();
     if (isStreaming || id !== currentSessionId) return;
+    // Switching sessions starts a fresh web-activity log for the new session.
+    clearWebActivity();
     await loadTodos();
     if (isStreaming || id !== currentSessionId) return;
     connectWS();
