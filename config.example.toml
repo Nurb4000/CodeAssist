@@ -96,6 +96,11 @@ websearch_max_chars = 30000
 # Use "generic" if duckduckgo_search is blocked on your network
 websearch_engine = "duckduckgo"
 
+# Allow RFC 1918 private/LAN ranges (10/8, 172.16/12, 192.168/16) for the
+# webfetch/http/screenshot tools. Loopback, link-local (cloud metadata) and
+# reserved ranges stay blocked. Toggle live from Settings > Tools.
+allow_private = true
+
 # Maximum tokens for tool output truncation
 tool_output_max_tokens = 4000
 
@@ -271,8 +276,9 @@ trust_all = "ask"
 [browser]
 # Playwright-backed browser automation tool (open/snapshot/click/fill/...).
 # Loopback dev servers (127.0.0.1, localhost, ::1) are allowed by default on any
-# port. Public URLs are allowed by default; LAN/private hosts still require
-# explicit opt-in below (allowed_private_hosts or an entry in allowed_origins).
+# port. Public URLs and private/LAN (RFC 1918) ranges are allowed by default;
+# individual hosts can still be forced on/off below. Toggle all live from
+# Settings > Browser without a rebuild.
 enabled = true
 headless = true
 # Playwright engine: chromium, firefox, or webkit. Chromium is the default and
@@ -280,6 +286,7 @@ headless = true
 engine = "chromium"
 allow_local = true
 allow_public = true
+allow_private = true
 # Exact origins always allowed, e.g. "http://host.docker.internal:5173".
 allowed_origins = []
 # Hostnames allowed even when private/LAN, e.g. "host.docker.internal" or

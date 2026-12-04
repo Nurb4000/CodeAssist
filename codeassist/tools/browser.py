@@ -337,6 +337,10 @@ def validate_browser_url(url: str, config: Any) -> str | None:
 
     if ip is not None:
         mapped = getattr(ip, "ipv4_mapped", None) or ip
+        # RFC 1918 private ranges are allowed when allow_private is set; reserved
+        # stays blocked. Link-local (cloud metadata) was already rejected above.
+        if mapped.is_private and bool(getattr(config, "allow_private", False)):
+            return None
         if mapped.is_private or mapped.is_reserved:
             return (
                 f"Host '{host}' is on a private/reserved network. Add it to "
@@ -345,6 +349,8 @@ def validate_browser_url(url: str, config: Any) -> str | None:
         if mapped.is_multicast or mapped.is_unspecified:
             return f"Host '{host}' is not routable"
     elif host.endswith(_PRIVATE_SUFFIXES):
+        if bool(getattr(config, "allow_private", False)):
+            return None
         return (
             f"Host '{host}' looks like a private/LAN host. Add it to "
             "browser.allowed_private_hosts or browser.allowed_origins to permit it."

@@ -90,6 +90,17 @@ def test_private_and_public_hosts_require_opt_in():
     assert validate_browser_url("http://192.168.1.20:8080/", cfg) is not None
 
 
+def test_allow_private_opens_lan_without_per_host_list():
+    # allow_private relaxes the range check itself, so no per-host allowlist is
+    # needed. Metadata/link-local stay blocked; loopback is governed by allow_local.
+    cfg = _Cfg(allow_private=True)
+    assert validate_browser_url("http://10.0.1.27:3000/", cfg) is None
+    assert validate_browser_url("http://192.168.1.50/", cfg) is None
+    assert validate_browser_url("http://172.16.9.1/", cfg) is None
+    assert validate_browser_url("http://169.254.169.254/", cfg) is not None
+    assert validate_browser_url("http://169.254.10.10/", cfg) is not None
+
+
 def test_allowed_origins_and_private_hosts_are_exact():
     cfg = _Cfg(
         allowed_origins=["http://Example.COM:5173"],
