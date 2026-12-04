@@ -105,6 +105,18 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
      "label": "Tool output tokens in context", "description": "Max tokens of each tool result kept in the conversation. Lower keeps the model focused (less wandering); raise for large outputs you need to see fully.",
      "group": "Tools", "restart_required": False},
 
+    # --- Browser ---
+    # Maps directly onto BrowserConfig (cfg.browser.*), so no TOML path override
+    # is needed. Applied live and persisted in the DB (survives a data reset /
+    # container recreation); the browser tool reads them at call time via
+    # live_config(). Public URLs are on by default (config.docker.toml /
+    # config.example.toml); this toggle lets an admin turn them off without a
+    # rebuild.
+    {"key": "browser.allow_public", "section": "browser", "field": "allow_public", "type": "bool",
+     "label": "Allow public URLs",
+     "description": "Let the browser tool navigate to public (non-loopback, non-LAN) URLs. Loopback dev servers are always allowed; LAN/private hosts still require browser.allowed_private_hosts or an entry in browser.allowed_origins. Toggle live from Admin > Settings.",
+     "group": "Browser", "restart_required": False},
+
     # --- Remote test VM ---
     # Applied live because test_runner reads cfg.remote_test_vm via live_config()
     # at call time, and the system prompt status is rebuilt every turn.

@@ -271,14 +271,15 @@ trust_all = "ask"
 [browser]
 # Playwright-backed browser automation tool (open/snapshot/click/fill/...).
 # Loopback dev servers (127.0.0.1, localhost, ::1) are allowed by default on any
-# port. LAN/private hosts and public URLs require explicit opt-in below.
+# port. Public URLs are allowed by default; LAN/private hosts still require
+# explicit opt-in below (allowed_private_hosts or an entry in allowed_origins).
 enabled = true
 headless = true
 # Playwright engine: chromium, firefox, or webkit. Chromium is the default and
 # has a system Chrome fallback; install others with `playwright install <engine>`.
 engine = "chromium"
 allow_local = true
-allow_public = false
+allow_public = true
 # Exact origins always allowed, e.g. "http://host.docker.internal:5173".
 allowed_origins = []
 # Hostnames allowed even when private/LAN, e.g. "host.docker.internal" or

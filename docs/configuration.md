@@ -62,7 +62,7 @@ defaults unless a template changes them.
 | `[remote_test_vm]` | `enabled`, `host`, `user`, `port`, `remote_dir`, `key_path`, `known_hosts`, `sync`, timeouts, `fallback_to_local`, `strict_host_key_checking`, `remote_env` | Blank `host` = local fallback. `~` in `remote_dir` expands on the VM. See [Remote test VM](../README.md#remote-test-vm-ssh) and the [testing guide](../tests/README.md). |
 | `[compaction]` | `enabled`, `mode` (`llm` / `text`), `threshold_pct` (85), `keep_recent`, `tail_turns`, `preserve_recent_tokens`, `tool_result_max_tokens`, optional `model` | Per-request context management; distinct from the session budget below. |
 | `[cost]` | `enabled`, `max_tokens_per_session` (0 = unlimited), `warning_threshold_pct` (80), `hard_limit` | Supported in code and editable in Admin; not present in the local template. See the `[cost]` notes in [Section reference](#section-reference). |
-| `[browser]` | `enabled`, `headless`, `engine`, `allow_local`, `allow_public`, `allowed_origins`, `allowed_private_hosts`, timeouts, page/viewport limits | Docker adds `host.docker.internal` to `allowed_private_hosts`; public URLs are off by default. Needs Playwright + a browser engine. |
+| `[browser]` | `enabled`, `headless`, `engine`, `allow_local`, `allow_public`, `allowed_origins`, `allowed_private_hosts`, timeouts, page/viewport limits | Docker adds `host.docker.internal` to `allowed_private_hosts`. Public URLs are on by default and can be toggled live in Settings > Browser (no rebuild). Needs Playwright + a browser engine. |
 | `[musicgen]` | `host` (`localhost`), `port` (3000), `timeout_seconds` (900 locally; 9000 in the Docker base) | External ACE-Step synthesis server; runtime tool arguments override these values. In Docker set it in Settings > Tools or rebuild with `config.docker.toml`. |
 | `[automations]` | `enabled` (false), `allow_shell`, `tick_seconds`, `timeout_seconds` | Unattended jobs; shell actions are separately gated. See [Automations](user-guide.md#automations). |
 | `[permissions]` | `trust_all` (`ask` / `session` / `always`) | Normally managed in Settings > Permissions; TOML is the file fallback. |
@@ -118,9 +118,10 @@ are `CODEASSIST_REMOTE_TEST_VM_*`. Compose forwards most of them, but
 
 **Web search / browser access.** `websearch_engine = "generic"` in `[tools]` falls
 back to HTML scraping. For the browser tool, loopback dev servers are allowed by
-default; add a specific hostname to `[browser] allowed_private_hosts` (Docker
-already allows `host.docker.internal`) and leave `allow_public = false` unless you
-deliberately want public URLs.
+default, and so are public URLs (the default is `allow_public = true`; set it to
+`false` in the config file or toggle it off from Admin > Settings). LAN/private
+hosts still need a specific hostname in `[browser] allowed_private_hosts` (Docker
+already allows `host.docker.internal`) or an entry in `allowed_origins`.
 
 **Ports and paths (Docker).** `HOST_PORT` is the host mapping, `SERVER_PORT` is the
 container port and overrides `[server].port` in the entrypoint; keep them equal so

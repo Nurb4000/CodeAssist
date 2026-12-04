@@ -293,6 +293,37 @@ def test_cost_budget_settings_are_listed(live_client):
     assert cost["cost.warning_threshold_pct"]["value"] == 80.0
 
 
+def test_browser_allow_public_is_listed():
+    # The browser tool's public-URL policy is editable in admin, not just the
+    # config file, and it applies live (no restart) like the other tool settings.
+    # Reads the catalog directly (no live server) so it does not depend on the
+    # fixture-backed teardown path.
+    from codeassist.settings import BY_KEY
+    spec = BY_KEY["browser.allow_public"]
+    assert spec["section"] == "browser"
+    assert spec["field"] == "allow_public"
+    assert spec["type"] == "bool"
+    assert spec["restart_required"] is False
+    assert spec["group"] == "Browser"
+
+
+def test_put_browser_allow_public_applies_live(live_client):
+    from codeassist import server
+
+    res = live_client.put("/api/settings", json={"browser.allow_public": False})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["applied"] == ["browser.allow_public"]
+    assert body["restart_required"] == []
+    # Live config mutated immediately; the browser tool reads it via live_config().
+    assert server.get_config().browser.allow_public is False
+
+    data = live_client.get("/api/settings").json()
+    item = next(s for s in data["settings"] if s["key"] == "browser.allow_public")
+    assert item["source"] == "ui"
+    assert item["value"] is False
+
+
 def test_put_cost_budget_applies_live_and_validates(live_client):
     from codeassist import server
 
