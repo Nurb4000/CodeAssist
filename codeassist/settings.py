@@ -104,6 +104,10 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
     {"key": "tools.tool_output_max_tokens", "section": "tools", "field": "tool_output_max_tokens", "type": "int",
      "label": "Tool output tokens in context", "description": "Max tokens of each tool result kept in the conversation. Lower keeps the model focused (less wandering); raise for large outputs you need to see fully.",
      "group": "Tools", "restart_required": False},
+    {"key": "tools.allow_private", "section": "tools", "field": "allow_private", "type": "bool",
+     "label": "Allow private/LAN URLs",
+     "description": "Let webfetch/http/screenshot reach RFC 1918 private/LAN hosts (10/8, 172.16/12, 192.168/16) without whitelisting each address. Loopback, link-local (cloud metadata) and reserved ranges stay blocked. Toggle live from Admin > Settings.",
+     "group": "Tools", "restart_required": False},
 
     # --- Browser ---
     # Maps directly onto BrowserConfig (cfg.browser.*), so no TOML path override
@@ -115,6 +119,10 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
     {"key": "browser.allow_public", "section": "browser", "field": "allow_public", "type": "bool",
      "label": "Allow public URLs",
      "description": "Let the browser tool navigate to public (non-loopback, non-LAN) URLs. Loopback dev servers are always allowed; LAN/private hosts still require browser.allowed_private_hosts or an entry in browser.allowed_origins. Toggle live from Admin > Settings.",
+     "group": "Browser", "restart_required": False},
+    {"key": "browser.allow_private", "section": "browser", "field": "allow_private", "type": "bool",
+     "label": "Allow private/LAN URLs",
+     "description": "Let the browser tool navigate to RFC 1918 private/LAN hosts (10/8, 172.16/12, 192.168/16) without listing each one. Loopback is governed by Allow loopback URLs; link-local (cloud metadata) and reserved ranges stay blocked. Toggle live from Admin > Settings.",
      "group": "Browser", "restart_required": False},
 
     # --- Remote test VM ---

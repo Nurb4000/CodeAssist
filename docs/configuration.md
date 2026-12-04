@@ -58,11 +58,11 @@ defaults unless a template changes them.
 | `[llm] embedding_model` | optional embedding model (e.g. `text-embedding-3-small`) | Enables semantic KB search; commented out in the template. See [Knowledge Base](knowledge-base.md). |
 | `[server]` | `host`, `port` (8090), `workspace`, `password`, `worker_token` | Local template: `127.0.0.1`, workspace `.`. Docker: `0.0.0.0`, `/workspace`, and the entrypoint binds `0.0.0.0:$PORT`. Set a password before exposing the port (see [Securing the server](../README.md#securing-the-server)). `worker_token` is separate from the server password. |
 | `[agent]` | `name`, `default_agent`, `auto_create_skills`, `auto_create_tools`, `max_auto_creations`, `min_confidence` | Auto-creation is off by default; the confidence threshold only applies after opt-in. |
-| `[tools]` | `shell_timeout`, output caps, `websearch_engine` (`duckduckgo` or `generic`), `tool_output_max_tokens` | Engine can be changed in TOML or Admin. |
+| `[tools]` | `shell_timeout`, output caps, `websearch_engine` (`duckduckgo` or `generic`), `tool_output_max_tokens`, `allow_private` (RFC 1918 private/LAN for web tools) | Engine and allow_private can be changed in TOML or Admin. |
 | `[remote_test_vm]` | `enabled`, `host`, `user`, `port`, `remote_dir`, `key_path`, `known_hosts`, `sync`, timeouts, `fallback_to_local`, `strict_host_key_checking`, `remote_env` | Blank `host` = local fallback. `~` in `remote_dir` expands on the VM. See [Remote test VM](../README.md#remote-test-vm-ssh) and the [testing guide](../tests/README.md). |
 | `[compaction]` | `enabled`, `mode` (`llm` / `text`), `threshold_pct` (85), `keep_recent`, `tail_turns`, `preserve_recent_tokens`, `tool_result_max_tokens`, optional `model` | Per-request context management; distinct from the session budget below. |
 | `[cost]` | `enabled`, `max_tokens_per_session` (0 = unlimited), `warning_threshold_pct` (80), `hard_limit` | Supported in code and editable in Admin; not present in the local template. See the `[cost]` notes in [Section reference](#section-reference). |
-| `[browser]` | `enabled`, `headless`, `engine`, `allow_local`, `allow_public`, `allowed_origins`, `allowed_private_hosts`, timeouts, page/viewport limits | Docker adds `host.docker.internal` to `allowed_private_hosts`. Public URLs are on by default and can be toggled live in Settings > Browser (no rebuild). Needs Playwright + a browser engine. |
+| `[browser]` | `enabled`, `headless`, `engine`, `allow_local`, `allow_public`, `allow_private`, `allowed_origins`, `allowed_private_hosts`, timeouts, page/viewport limits | Docker adds `host.docker.internal` to `allowed_private_hosts`. Public and private/LAN (RFC 1918) URLs are on by default and can be toggled live in Settings > Browser (no rebuild). Needs Playwright + a browser engine. |
 | `[musicgen]` | `host` (`localhost`), `port` (3000), `timeout_seconds` (900 locally; 9000 in the Docker base) | External ACE-Step synthesis server; runtime tool arguments override these values. In Docker set it in Settings > Tools or rebuild with `config.docker.toml`. |
 | `[automations]` | `enabled` (false), `allow_shell`, `tick_seconds`, `timeout_seconds` | Unattended jobs; shell actions are separately gated. See [Automations](user-guide.md#automations). |
 | `[permissions]` | `trust_all` (`ask` / `session` / `always`) | Normally managed in Settings > Permissions; TOML is the file fallback. |
@@ -117,11 +117,15 @@ are `CODEASSIST_REMOTE_TEST_VM_*`. Compose forwards most of them, but
 `remote_env` has no Compose bridge — set that one in TOML/UI.
 
 **Web search / browser access.** `websearch_engine = "generic"` in `[tools]` falls
-back to HTML scraping. For the browser tool, loopback dev servers are allowed by
-default, and so are public URLs (the default is `allow_public = true`; set it to
-`false` in the config file or toggle it off from Admin > Settings). LAN/private
-hosts still need a specific hostname in `[browser] allowed_private_hosts` (Docker
-already allows `host.docker.internal`) or an entry in `allowed_origins`.
+back to HTML scraping. For the web tools (`webfetch`, `http`, `screenshot`),
+loopback dev servers and public URLs are allowed by default, and so are RFC 1918
+private/LAN ranges (the default is `allow_private = true`; set it to `false` in the
+config file or toggle it off from Admin > Settings). The browser tool allows
+loopback and public URLs by default too (`allow_public = true`); private/LAN ranges
+are likewise on by default (`allow_private = true`) and can be toggled live in
+Settings > Browser. In every case loopback, link-local (cloud metadata) and
+reserved addresses stay blocked, and specific hosts can still be forced on/off via
+`[browser] allowed_private_hosts` / `allowed_origins`.
 
 **Ports and paths (Docker).** `HOST_PORT` is the host mapping, `SERVER_PORT` is the
 container port and overrides `[server].port` in the entrypoint; keep them equal so

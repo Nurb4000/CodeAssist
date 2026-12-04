@@ -154,8 +154,16 @@ def validate_directory(dir_path: str, workspace: Path) -> Path:
     return resolved
 
 
-def _is_blocked_ip(ip_str: str) -> bool:
-    """Check if an IP address string is in a blocked range."""
+def _is_blocked_ip(ip_str: str, *, allow_private: bool = False) -> bool:
+    """Check if an IP address string is in a blocked range.
+
+    Loopback, link-local (incl. cloud metadata) and reserved ranges are always
+    blocked -- those are the classic SSRF surfaces. RFC 1918 private ranges
+    (10/8, 172.16/12, 192.168/16, fc00::/7) are blocked unless ``allow_private``
+    is set, which lets a deployment reach its own LAN without whitelisting each
+    host. ``allow_private`` relaxes coverage only for the private class; the
+    higher-risk ranges above stay closed.
+    """
     try:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
@@ -165,13 +173,13 @@ def _is_blocked_ip(ip_str: str) -> bool:
         return True
 
     # Private ranges: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7
-    if ip.is_private:
+    if ip.is_private and not allow_private:
         return True
 
     return ip_str in _BLOCKED_LINK_LOCAL_IPS
 
 
-def _resolve_and_check(hostname: str) -> tuple[bool, list[str]]:
+def _resolve_and_check(hostname: str, *, allow_private: bool = False) -> tuple[bool, list[str]]:
     """Resolve a hostname and check all resulting IPs.
 
     Returns ``(safe, ips)`` where ``ips`` are the addresses that resolved for
@@ -185,13 +193,13 @@ def _resolve_and_check(hostname: str) -> tuple[bool, list[str]]:
 
     ips = [sockaddr[0] for family, _, _, _, sockaddr in results]
     for ip_str in ips:
-        if _is_blocked_ip(ip_str):
+        if _is_blocked_ip(ip_str, allow_private=allow_private):
             return False, ips
 
     return True, ips
 
 
-def validate_url(url: str) -> bool:
+def validate_url(url: str, *, allow_private: bool | None = None) -> bool:
     """Check if a URL is safe to fetch (blocks SSRF to private/internal networks).
 
     Resolves DNS for domain names and checks all resulting IP addresses against
@@ -199,8 +207,22 @@ def validate_url(url: str) -> bool:
     resolves to an internal IP at request time. As a side effect it also pins the
     validated IPs so the connection can be forced to them (see ``_PinnedDNSBackend``).
 
+    Loopback, link-local (incl. cloud metadata) and reserved ranges are always
+    blocked. RFC 1918 private ranges are blocked unless ``allow_private`` is set.
+    When ``allow_private`` is None (the default) the value is read from
+    ``[tools] allow_private`` in the live config, so callers need not pass it.
+
     Returns True if the URL is safe, False if it should be blocked.
     """
+    if allow_private is None:
+        # Read the live config so a runtime toggle (Admin > Settings) takes
+        # effect immediately; fall back to blocking if config is unavailable.
+        from . import live_config
+
+        try:
+            allow_private = bool(getattr(live_config().tools, "allow_private", False))
+        except Exception:  # noqa: BLE001
+            allow_private = False
     try:
         parsed = urlparse(url)
     except Exception:  # noqa: BLE001
@@ -237,7 +259,7 @@ def validate_url(url: str) -> bool:
     # If hostname is a literal IP, check it directly (no DNS needed)
     try:
         ip = ipaddress.ip_address(hostname)
-        safe, ips = _resolve_and_check(hostname)
+        safe, ips = _resolve_and_check(hostname, allow_private=allow_private)
         if ips and safe:
             _pin_ips(hostname, ips)
         return safe

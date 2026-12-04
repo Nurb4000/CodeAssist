@@ -58,6 +58,68 @@ class TestValidateUrlPorts:
         assert validate_url(url) is True
 
 
+class TestValidateUrlPrivateRanges:
+    """RFC 1918 private/LAN ranges are blocked by default but allowed when
+    ``allow_private`` is set, so a deployment can reach its own LAN without
+    whitelisting each host. The higher-risk ranges (loopback, link-local incl.
+    cloud metadata, reserved) stay blocked even when relaxed. When the flag is
+    omitted, validate_url reads it from the live [tools] config at call time."""
+
+    PRIVATE = [
+        "http://10.0.1.27:3000/",
+        "http://192.168.1.50/",
+        "http://172.16.9.1/",
+        "http://[fc00::1]/",  # IPv6 ULA (bracketed per RFC 3986)
+    ]
+    HIGH_RISK = [
+        "http://127.0.0.1:8080/",      # loopback
+        "http://0.0.0.0/",             # unspecified (blocked by name)
+        "http://169.254.169.254/",     # cloud metadata (link-local)
+        "http://169.254.10.10/",       # link-local
+    ]
+
+    @pytest.mark.parametrize("url", PRIVATE)
+    def test_private_blocked_by_default(self, url):
+        assert validate_url(url, allow_private=False) is False
+
+    @pytest.mark.parametrize("url", PRIVATE)
+    def test_private_allowed_when_relaxed(self, url):
+        assert validate_url(url, allow_private=True) is True
+
+    @pytest.mark.parametrize("url", HIGH_RISK)
+    def test_high_risk_ranges_still_blocked_when_relaxed(self, url):
+        assert validate_url(url, allow_private=True) is False
+
+    def test_public_allowed_regardless(self):
+        assert validate_url("https://example.com/", allow_private=False) is True
+        assert validate_url("https://example.com/", allow_private=True) is True
+
+    def test_config_read_path_uses_live_config(self, monkeypatch):
+        import codeassist.tools as tools_pkg
+        from codeassist.config import Config
+
+        cfg_on = Config.load()
+        cfg_on.tools.allow_private = True
+        cfg_off = Config.load()
+        cfg_off.tools.allow_private = False
+
+        # validate_url does `from . import live_config`, resolving the name on the
+        # tools package at call time, so patch it there.
+        monkeypatch.setattr(tools_pkg, "live_config", lambda: cfg_on)
+        assert validate_url("http://10.0.1.27:3000/") is True
+
+        monkeypatch.setattr(tools_pkg, "live_config", lambda: cfg_off)
+        assert validate_url("http://10.0.1.27:3000/") is False
+
+        # Fail closed if the live config lacks the attribute entirely.
+        class _Bare:
+            class tools:  # noqa: D401, RUF012
+                pass
+
+        monkeypatch.setattr(tools_pkg, "live_config", lambda: _Bare())
+        assert validate_url("http://10.0.1.27:3000/") is False
+
+
 class TestDNSRebindingPin:
     """F1 regression: validate_url pins validated IPs so connect-time DNS can't
     swap to a rebind. Without pinning, the pool's connect-time lookup resolves to

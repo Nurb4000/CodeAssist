@@ -86,6 +86,12 @@ class ToolConfig:
     webfetch_max_chars: int = 30000
     websearch_max_chars: int = 30000
     websearch_engine: str = "duckduckgo"
+    # Permit RFC 1918 private/LAN ranges (10/8, 172.16/12, 192.168/16) for the
+    # webfetch/http/screenshot tools. Loopback, link-local (cloud metadata) and
+    # reserved ranges stay blocked. Off by default in code; enabled in the Docker
+    # and example TOMLs so internal pages are reachable without whitelisting each
+    # host. Toggle live from Admin > Settings.
+    allow_private: bool = False
     # Tokens of a single tool result kept in the conversation. Kept lean on
     # purpose: oversized tool outputs (grep/read/shell dumps) fill context fast
     # and make the model lose track mid-run. opencode caps this at ~2k chars;
@@ -348,6 +354,12 @@ class BrowserConfig:
     allow_local: bool = True
     # Permit arbitrary public hosts. Off by default: local development only.
     allow_public: bool = False
+    # Permit RFC 1918 private/LAN ranges (10/8, 172.16/12, 192.168/16). Hosts in
+    # allowed_private_hosts/allowed_origins are always permitted regardless; this
+    # relaxes the range check itself so no per-host list is needed. Loopback is
+    # governed by allow_local; link-local (cloud metadata) and reserved stay
+    # blocked. Off by default in code; enabled in the Docker and example TOMLs.
+    allow_private: bool = False
     # Exact origins that are always permitted, e.g. "http://host.docker.internal:5173".
     allowed_origins: list[str] = field(default_factory=list)
     # Hostnames (not ranges) permitted even when they are private/LAN, e.g.
@@ -410,6 +422,7 @@ def _browser_config(raw: dict) -> BrowserConfig:
         engine=engine,
         allow_local=bool(raw.get("allow_local", True)),
         allow_public=bool(raw.get("allow_public", False)),
+        allow_private=bool(raw.get("allow_private", False)),
         allowed_origins=_string_list("allowed_origins"),
         allowed_private_hosts=_string_list("allowed_private_hosts"),
         navigation_timeout_seconds=_positive_int("navigation_timeout_seconds", 45),
@@ -617,6 +630,7 @@ class Config:
                 websearch_max_chars=tools_raw.get("websearch_max_chars", 30000),
                 websearch_engine=tools_raw.get("websearch_engine", "duckduckgo"),
                 tool_output_max_tokens=tools_raw.get("tool_output_max_tokens", 2000),
+                allow_private=tools_raw.get("allow_private", False),
                 codemode=CodeModeConfig(
                     enabled=bool(cm_raw.get("enabled", True)),
                     timeout_ms=max(1, int(cm_raw.get("timeout_ms", 120000))),
