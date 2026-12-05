@@ -1,5 +1,6 @@
 """Session-related API routes (REST endpoints only)."""
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -7,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 log = logging.getLogger(__name__)
@@ -244,6 +246,39 @@ async def get_messages(session_id: str, include_reverted: bool = True):
     from codeassist.session import Session
     session = Session(session_id)
     return await session.get_messages(include_reverted=include_reverted)
+
+
+@router.get("/{session_id}/web_activity")
+async def get_web_activity(session_id: str, limit: int = 250):
+    """Return this session's persisted Web Activity history (oldest first)."""
+    from codeassist.session import Session
+    return {"events": await Session(session_id).get_web_activity(limit=limit)}
+
+
+@router.delete("/{session_id}/web_activity")
+async def clear_web_activity(session_id: str):
+    """Clear this session's persisted Web Activity history."""
+    from codeassist.session import Session
+    deleted = await Session(session_id).clear_web_activity()
+    return {"ok": True, "deleted": deleted}
+
+
+@router.get("/{session_id}/web_activity/{activity_id}/image")
+async def get_web_activity_image(session_id: str, activity_id: str):
+    """Serve one stored screenshot lazily, so history JSON stays small."""
+    from codeassist.session import Session
+    image = await Session(session_id).get_web_activity_image(activity_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+    try:
+        content = base64.b64decode(image["data"], validate=True)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=500, detail="Stored screenshot is corrupt") from exc
+    return Response(
+        content=content,
+        media_type=image["mime"],
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.get("/messages/search")

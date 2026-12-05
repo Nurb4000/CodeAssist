@@ -760,9 +760,10 @@ async function createSessionNow() {
         clearPlanDisplay();
         await loadSessions();
         showWelcome();
-        // Web activity is a live, per-session audit: a brand-new session starts
-        // with an empty log. The open/closed preference stays in localStorage.
-        clearWebActivity();
+        // A brand-new session has no stored web-activity history yet. Clear the
+        // visible log without calling the server. The open/closed preference
+        // stays in localStorage.
+        clearWebActivityDom();
         connectWS();
     } catch (e) {
         // A failed create (server 500, network blip) used to reject unhandled in
@@ -814,8 +815,10 @@ async function runSwitch(id) {
     if (isStreaming || id !== currentSessionId) return;
     await loadMessages();
     if (isStreaming || id !== currentSessionId) return;
-    // Switching sessions starts a fresh web-activity log for the new session.
-    clearWebActivity();
+    // Restore this session's persisted web-activity text/screenshots (live
+    // viewport frames are never stored). The old log must not leak across.
+    await loadWebActivity(id);
+    if (isStreaming || id !== currentSessionId) return;
     await loadTodos();
     if (isStreaming || id !== currentSessionId) return;
     connectWS();
@@ -1514,15 +1517,20 @@ function appendWebActivityRow(evt) {
 
     const row = document.createElement('div');
     row.className = 'web-activity-row ' + (evt.success ? 'wa-ok' : 'wa-error');
-    const time = new Date().toLocaleTimeString();
+    // Persisted rows carry their original timestamp; live events do not.
+    const stamp = evt.created_at || evt.at;
+    const parsed = stamp ? new Date(stamp) : new Date();
+    const time = (Number.isNaN(parsed.getTime()) ? new Date() : parsed).toLocaleTimeString();
     const tool = escapeHtml(String(evt.tool || 'tool'));
     const method = evt.method ? ' <span class="wa-method">' + escapeHtml(String(evt.method)) + '</span>' : '';
     const url = evt.url ? escapeHtml(String(evt.url)) : '(no url)';
     const dur = typeof evt.duration_ms === 'number' ? ' <span class="wa-dur">' + evt.duration_ms + ' ms</span>' : '';
-    // A browser screenshot arrives as a base64 data URL; render it below the
-    // metadata. Hidden by CSS unless graphical mode is on (see style.css).
-    const imgHtml = evt.image
-        ? '<div class="wa-img-wrap"><img src="' + evt.image.data + '" alt="' + escapeHtml(String(evt.image.name || 'screenshot')) + '" loading="lazy"></div>'
+    // A browser screenshot arrives as a base64 data URL live, or as a lazy image
+    // URL when loaded from persisted history. Render it below the metadata.
+    // Hidden by CSS unless graphical mode is on (see style.css).
+    const imageSrc = evt.image ? (evt.image.url || evt.image.data) : '';
+    const imgHtml = imageSrc
+        ? '<div class="wa-img-wrap"><img src="' + escapeHtml(String(imageSrc)) + '" alt="' + escapeHtml(String(evt.image.name || 'screenshot')) + '" loading="lazy"></div>'
         : '';
     row.innerHTML =
         '<div class="wa-row-main">' +
@@ -1549,9 +1557,42 @@ function appendWebActivityRow(evt) {
     }
 }
 
-function clearWebActivity() {
+function clearWebActivityDom() {
     if (webActivityLogEl) webActivityLogEl.innerHTML = '';
     if (webActivityEmptyEl) webActivityEmptyEl.style.display = '';
+}
+
+function renderWebActivityEvents(events) {
+    clearWebActivityDom();
+    for (const evt of events || []) appendWebActivityRow(evt);
+}
+
+// Load the session's persisted text rows and screenshot metadata. A missing or
+// failed history request is non-fatal: the live stream still works.
+async function loadWebActivity(sessionId = currentSessionId) {
+    if (!sessionId) return;
+    let data;
+    try {
+        data = await api('GET', `/api/sessions/${sessionId}/web_activity`);
+    } catch (e) {
+        return;
+    }
+    // A switch may have completed while the request was in flight.
+    if (sessionId !== currentSessionId) return;
+    renderWebActivityEvents(data && Array.isArray(data.events) ? data.events : []);
+}
+
+async function clearWebActivity() {
+    // Clear the visible log immediately, then persist the same intent so the
+    // rows do not reappear when the session is reopened.
+    const sessionId = currentSessionId;
+    clearWebActivityDom();
+    if (!sessionId) return;
+    try {
+        await api('DELETE', `/api/sessions/${sessionId}/web_activity`);
+    } catch (e) {
+        showError(e.message || 'Failed to clear web activity history');
+    }
 }
 
 function toggleWebActivity() {
@@ -4957,6 +4998,7 @@ initSidebarToggle();
         } else {
             currentSessionId = sessions[0].id;
             await loadMessages();
+            await loadWebActivity();
             await loadTodos();
             connectWS();
         }

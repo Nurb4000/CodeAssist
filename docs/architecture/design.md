@@ -356,11 +356,16 @@ class WebFetchTool(Tool):
     # Uses httpx, converts HTML to markdown
     # On completion the agent loop emits a "web_activity" event (see the WebSocket
     # protocol) so the optional Web Activity panel can log the URL and status.
+    # The same payload is written to the per-session `web_activity` table, so the
+    # panel can restore text rows and screenshots when the user returns to a
+    # session; `GET /api/sessions/{id}/web_activity` returns the history and the
+    # image route serves stored PNGs lazily.
     # For action="screenshot", the PNG is parsed out of the result and attached to
     # that event (Agent._extract_browser_screenshot) for the panel's graphical mode.
     # The panel's optional Live viewport is separate: BrowserManager drives
     # Chromium's Page.startScreencast, and codeassist/live_view.py fans the JPEG
-    # frames out through the same session-scoped WebSocket broadcast.
+    # frames out through the same session-scoped WebSocket broadcast. Live frames
+    # are never persisted.
 ```
 
 ### 5. System Prompt (`prompts.py`)

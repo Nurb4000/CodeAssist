@@ -257,14 +257,17 @@ takes no space until you want it, and your open/close choice is remembered (in `
 across page loads.
 
 While it is open, every web call appears as a row — tool, URL, HTTP method, duration and an
-ok/error badge — as soon as it completes, and a green live dot flashes on each new entry. Use
-**Clear** to empty the log. It is a read-only audit view: nothing in it is clickable or editable,
-and it does not affect how the calls run.
+ok/error badge — as soon as it completes, and a green live dot flashes on each new entry. Rows are
+saved per session, so switching away and back restores that session's history instead of starting
+blank. Use **Clear** to empty the visible log and delete the session's saved history. It is a
+read-only audit view: nothing in it is clickable or editable, and it does not affect how the calls
+run.
 
 Toggle **Graphical** (next to Clear) to also render screenshots inline. When the `browser` tool
 captures a page, that PNG appears beneath the matching row — hidden by default, revealed only in
-graphical mode — so you can watch what pages actually show as the agent drives them. Images are
-capped in size and the count is bounded like the text rows.
+graphical mode — so you can watch what pages actually show as the agent drives them. Screenshots
+are saved with their session and restored with the rows; the panel caps how many weeks-old
+captures it keeps and drops any image too large to store safely.
 
 Toggle **Live** for a true live viewport: a small, streaming picture of the page the agent's
 `browser` tool is currently on, updating several times a second as it navigates and clicks. Unlike
@@ -275,7 +278,8 @@ message instead — and the server can disable it globally (`browser.live_view_e
 stop when the panel is hidden, when you are not looking at the tab, between turns (by default), and
 when the last browser tab closes, so an idle session costs nothing. Treat the viewport like watching
 the browser directly: a page can show tokens, cookies or personal data. Frames are held in memory
-only — they are never written to disk or added to session history.
+only — unlike the text rows and explicit screenshots, live frames are never written to disk or added
+to session history.
 
 The viewport mirrors the `browser` tool's page; it is not a separate tool the agent turns on. If the
 agent retrieves a page with `curl`/`webfetch` or uses the standalone `screenshot` tool, there is no

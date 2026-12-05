@@ -52,14 +52,14 @@ async def _point_for_target(
 
 
 @pytest.mark.asyncio
-async def test_schema_v23_creates_restore_table_without_touching_snapshots():
-    assert SCHEMA_VERSION == 23
+async def test_current_schema_creates_restore_table_without_touching_snapshots():
+    assert SCHEMA_VERSION == 24
     await init_db()
     async with get_db() as db:
         cursor = await db.execute(
             "SELECT value FROM schema_info WHERE key = 'version'"
         )
-        assert (await cursor.fetchone())[0] == "23"
+        assert (await cursor.fetchone())[0] == "24"
 
         cursor = await db.execute("PRAGMA table_info(file_restore_points)")
         columns = {row[1] for row in await cursor.fetchall()}

@@ -187,6 +187,14 @@ it at runtime, in which case the subscribe reply is `status: "disabled"`.
 {"type": "web_activity", "tool": "browser", "url": "...", "method": "screenshot", "success": true, "status": "ok", "duration_ms": 410, "image": {"data": "data:image/png;base64,...", "name": "browser_1.png", "size_kb": 88.2}}
 ```
 
+The server also persists each `web_activity` row (text plus any screenshot) per
+session. On load, `GET /api/sessions/{session_id}/web_activity` returns
+`{"events": [...]}` oldest-first, where a stored screenshot is represented by
+`image.url` instead of inline base64; the bytes are served by
+`GET /api/sessions/{session_id}/web_activity/{activity_id}/image`. `DELETE` on
+the collection clears the history. Live-viewport frames are not persisted and
+never appear in this history.
+
 A steer is discarded if the turn is cancelled before its next loop boundary:
 there is no later step to inject into, and the follow-up must not silently
 start a new turn after Stop.
