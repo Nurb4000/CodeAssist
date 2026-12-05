@@ -6,6 +6,7 @@ and are skipped per-engine when that Playwright engine (or a system Chrome for
 Chromium) is unavailable.
 """
 
+import asyncio
 import os
 import re
 import threading
@@ -446,5 +447,83 @@ async def test_browser_e2e_flow(engine, tmp_path, monkeypatch):
         await manager.close_all()
         srv.shutdown()
         thread.join(timeout=5)
+
+    assert manager.running is False
+
+
+@pytest.mark.asyncio
+async def test_browser_live_view_streams_chromium_frames(tmp_path, monkeypatch):
+    """End-to-end: a real Chromium screencast reaches the frame sink.
+
+    Chromium-only because Firefox/WebKit do not expose ``Page.startScreencast``.
+    Subscribing before the page exists mirrors the server: the manager remembers
+    the options and starts the screencast from ``_new_page``.
+    """
+    if not _has_playwright_package():
+        pytest.skip("Playwright package unavailable")
+    if not _playwright_has_engine("chromium"):
+        pytest.skip("Playwright chromium unavailable")
+
+    from codeassist import live_view
+
+    frames: list[dict] = []
+
+    async def sink(message: dict, session_id: str) -> None:
+        if message.get("type") == "web_live_frame":
+            frames.append(message)
+
+    live_view.reset()
+    live_view.set_frame_sink(sink)
+    live_view.set_only_during_turn(True)
+
+    manager = BrowserManager()
+    tool = BrowserTool(manager=manager)
+    tool.workspace = tmp_path
+    cfg = SimpleNamespace(
+        browser=BrowserConfig(
+            engine="chromium", action_timeout_seconds=5, navigation_timeout_seconds=10
+        ),
+        workspace=tmp_path,
+    )
+    monkeypatch.setattr(browser_mod, "live_config", lambda: cfg)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}/"
+
+    sid = "__default__"
+    try:
+        options = live_view.LiveOptions(fps=10.0)
+        live_view.subscribe(sid, options)
+        live_view.set_turn_active(sid, True)
+        await manager.set_live_options(sid, options)
+
+        opened = await tool.execute(action="open", url=base)
+        assert opened.error is False, opened.output
+
+        # Wait for Chromium to paint and push at least one frame.
+        for _ in range(100):
+            if frames:
+                break
+            await asyncio.sleep(0.05)
+        assert frames, "no live frames arrived from the Chromium screencast"
+        first = frames[0]
+        assert first["data"].startswith("data:image/jpeg;base64,")
+        assert first["page_id"]
+        assert base.rstrip("/") in first["url"]
+
+        # Unsubscribing must stop the stream even if Chromium has frames queued.
+        await manager.set_live_options(sid, None)
+        live_view.unsubscribe(sid)
+        seen = len(frames)
+        await asyncio.sleep(0.3)
+        assert len(frames) == seen, "frames kept flowing after unsubscribe"
+    finally:
+        await manager.close_all()
+        srv.shutdown()
+        thread.join(timeout=5)
+        live_view.reset()
+        live_view.set_frame_sink(None)
 
     assert manager.running is False

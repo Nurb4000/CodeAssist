@@ -142,7 +142,7 @@ Manager, see the [user guide](docs/user-guide.md).
 - **Context**: compaction, persisted checkpoints, session budget rollover, restart recovery
 - **Knowledge Base**: session summaries, full-text and semantic search, analytics, PII review
 - **Extensibility**: skills (slash commands), custom tools, Code Mode, MCP/LSP/plugins
-- **Browser & media**: Playwright browser tool, screenshots, image analysis, external musicgen
+- **Browser & media**: Playwright browser tool, screenshots, image analysis, opt-in live browser viewport, external musicgen
 - **Admin & safety**: settings, permissions, tool trust scanning, automations, remote test VM
 
 The short [feature set](docs/features.md) links to the guides above; the

@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import live_view
 from .agents import agent_manager
 from .config import Config
 from .instruction_discovery import get_instruction_discoverer
@@ -152,6 +153,28 @@ def unregister_websocket(ws: WebSocket):
     """Unregister a WebSocket connection."""
     _active_websockets.discard(ws)
     _ws_sessions.pop(ws, None)
+    _ws_live.pop(ws, None)
+
+
+def _session_has_live_subscriber(session_id: str) -> bool:
+    """True if any still-connected socket for *session_id* has live view on."""
+    return any(
+        _ws_sessions.get(ws) == session_id and _ws_live.get(ws)
+        for ws in _active_websockets
+    )
+
+
+async def _release_live_view(session_id: str) -> None:
+    """Stop the stream for a session once its last live subscriber disconnects."""
+    if _session_has_live_subscriber(session_id):
+        return
+    live_view.unsubscribe(session_id)
+    browser_tool = tools.get("browser") if tools else None
+    if browser_tool is not None and hasattr(browser_tool, "set_live_options"):
+        try:
+            await browser_tool.set_live_options(session_id, None)
+        except Exception:  # noqa: BLE001 - best-effort cleanup
+            log.debug("Failed to stop live view for session %s", session_id, exc_info=True)
 
 
 def _register_trust_callback(registry: TrustRegistry) -> None:
@@ -202,6 +225,9 @@ _active_websockets: set[WebSocket] = set()
 # Maps each registered socket to the session it serves, so session-scoped
 # broadcasts reach only the relevant client(s).
 _ws_sessions: dict[WebSocket, str] = {}
+# Which sockets have the live browser view on. Used on disconnect so closing one
+# tab does not stop the stream for another tab on the same session.
+_ws_live: dict[WebSocket, bool] = {}
 
 # The connection currently handling a turn. Set at the top of every websocket
 # endpoint run and read by the global trust-approval callback (which has no other
@@ -571,6 +597,11 @@ async def lifespan(app: FastAPI):
     # BEFORE subsystems boot so feature toggles and runtime knobs take effect.
     from .settings import apply_settings_overrides
     await apply_settings_overrides(cfg)
+    # Live browser view: frames are delivered through the same session-scoped
+    # broadcast used by the rest of the WebSocket API.
+    live_view.reset()
+    live_view.set_frame_sink(broadcast_message)
+    live_view.set_only_during_turn(cfg.browser.live_view_only_during_turn)
     await init_permissions()
     await _init_subsystems(cfg)
     await init_agents()
@@ -599,6 +630,8 @@ async def lifespan(app: FastAPI):
         await mcp_client.close()
     from .tools.browser import shutdown_browser
     await shutdown_browser()
+    live_view.set_frame_sink(None)
+    live_view.reset()
 
 
 app = FastAPI(title="CodeAssist", lifespan=lifespan)
@@ -1343,6 +1376,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         "type": "protocol",
         "version": WS_PROTOCOL_VERSION,
         "delivery": list(VALID_DELIVERY),
+        "features": ["web_live_view"],
     })
 
     # Tell the client which agent is active for this session (agent switcher).
@@ -1367,6 +1401,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             # operating on a stale snapshot. Cleared in finally below even on
             # cancel/error, so a crashed turn never leaves the session stuck.
             start_turn(session_id)
+            live_view.set_turn_active(session_id, True)
             async for event in runner.run(message, attachments or None):
                 if event.type == "done":
                     ended = True
@@ -1429,6 +1464,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     except asyncio.QueueFull:
                         log.warning("Dropping late steer: follow-up queue is full")
             end_turn(session_id)
+            live_view.set_turn_active(session_id, False)
             # Explicit idle boundary: `done` is emitted before the finally block,
             # so flushing queued UI intents on it can still race turn_state. Only
             # announce it when no follow-up is waiting -- on a queued turn the
@@ -1547,6 +1583,61 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     try:
         while True:
             data = await websocket.receive_json()
+
+            if data.get("type") == "web_live_subscribe":
+                enabled = bool(data.get("enabled", False))
+                browser_tool = tools.get("browser") if tools else None
+                if not cfg.browser.live_view_enabled:
+                    _ws_live[websocket] = False
+                    await _release_live_view(session_id)
+                    await websocket.send_json({
+                        "type": "web_live_status",
+                        "status": "disabled",
+                        "reason": "Live view is disabled by the administrator.",
+                    })
+                    continue
+                if enabled:
+                    options = live_view.clamp_options(
+                        fps=data.get("fps"),
+                        quality=data.get("quality"),
+                        max_width=data.get("max_width"),
+                        max_height=data.get("max_height"),
+                        defaults=live_view.LiveOptions(
+                            fps=cfg.browser.live_view_fps,
+                            quality=cfg.browser.live_view_quality,
+                            max_width=cfg.browser.live_view_max_width,
+                            max_height=cfg.browser.live_view_max_height,
+                        ),
+                    )
+                    live_view.subscribe(session_id, options)
+                    _ws_live[websocket] = True
+                    # Acknowledge first: starting the screencast may immediately
+                    # follow with a more precise status (streaming/unsupported),
+                    # which must not be overwritten by a late optimistic reply.
+                    await websocket.send_json({
+                        "type": "web_live_status",
+                        "status": "streaming",
+                    })
+                    if browser_tool is not None and hasattr(browser_tool, "set_live_options"):
+                        try:
+                            await browser_tool.set_live_options(session_id, options)
+                        except Exception:  # noqa: BLE001 - never drop the socket
+                            log.debug("Failed to start live view for %s", session_id, exc_info=True)
+                            live_view.unsubscribe(session_id)
+                            _ws_live[websocket] = False
+                            await websocket.send_json({
+                                "type": "web_live_status",
+                                "status": "stopped",
+                                "reason": "Could not start the live view.",
+                            })
+                else:
+                    _ws_live[websocket] = False
+                    await _release_live_view(session_id)
+                    await websocket.send_json({
+                        "type": "web_live_status",
+                        "status": "stopped",
+                    })
+                continue
 
             if data.get("type") == "user_message":
                 # Missing delivery means queue: older clients keep their
@@ -1874,6 +1965,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except WebSocketDisconnect:
         log.info("Client disconnected from session %s", session_id)
         unregister_websocket(websocket)
+        await _release_live_view(session_id)
         pty_tool = tools.get("pty") if tools else None
         if pty_tool and hasattr(pty_tool, "clear_event_sink"):
             pty_tool.clear_event_sink(session_id)
@@ -1887,6 +1979,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except Exception:
         log.exception("WebSocket error")
         unregister_websocket(websocket)
+        await _release_live_view(session_id)
         pty_tool = tools.get("pty") if tools else None
         if pty_tool and hasattr(pty_tool, "clear_event_sink"):
             pty_tool.clear_event_sink(session_id)

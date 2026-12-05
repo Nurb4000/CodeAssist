@@ -1370,6 +1370,8 @@ function applyWebActivityVisibility() {
     if (app) app.classList.toggle('web-activity-open', visible);
     const btn = document.getElementById('web-activity-toggle');
     if (btn) btn.textContent = visible ? 'Hide Web Activity' : 'Show Web Activity';
+    // Opening/closing the panel starts/stops the live stream immediately.
+    if (typeof syncWebLiveSubscription === 'function') syncWebLiveSubscription();
 }
 
 // Graphical mode: show attached browser screenshots inline. Opt-in and
@@ -1391,6 +1393,118 @@ function applyWebActivityGraphical() {
     if (panel) panel.classList.toggle('web-activity-graphical', webActivityGraphical());
     const btn = document.getElementById('web-activity-graphical-toggle');
     if (btn) btn.textContent = webActivityGraphical() ? 'Graphical: on' : 'Graphical: off';
+}
+
+// Live view: stream the agent's browser page as JPEG frames. Separate from
+// Graphical on purpose -- it costs bandwidth and CPU, so it is its own opt-in
+// toggle rather than something Graphical silently enables.
+const WEB_ACTIVITY_LIVE_KEY = 'codeassist:webActivityLive';
+let webLiveSubscribed = false;
+let webLiveLastTs = 0;
+
+function webActivityLive() {
+    return localStorage.getItem(WEB_ACTIVITY_LIVE_KEY) === 'on';
+}
+
+function setWebActivityLive(on) {
+    localStorage.setItem(WEB_ACTIVITY_LIVE_KEY, on ? 'on' : 'off');
+    if (on) webLiveLastTs = 0;
+    applyWebActivityLive();
+    syncWebLiveSubscription();
+}
+
+function applyWebActivityLive() {
+    const btn = document.getElementById('web-activity-live-toggle');
+    if (btn) btn.textContent = webActivityLive() ? 'Live: on' : 'Live: off';
+    const view = document.getElementById('web-live-view');
+    if (view) view.hidden = !webActivityLive();
+    if (!webActivityLive()) {
+        const img = document.getElementById('web-live-frame');
+        if (img) { img.removeAttribute('src'); img.style.display = 'none'; }
+        const placeholder = document.getElementById('web-live-placeholder');
+        if (placeholder) {
+            placeholder.hidden = false;
+            placeholder.textContent = 'Live view is off.';
+        }
+        const meta = document.getElementById('web-live-meta');
+        if (meta) meta.textContent = '';
+    }
+}
+
+// Subscribe only while the panel is open, Live is on, and the socket is ready.
+// Re-sent on every (re)connect so a dropped connection resumes the stream.
+function syncWebLiveSubscription() {
+    const want = Boolean(webActivityLive() && webActivityVisible() && !document.hidden
+        && ws && ws.readyState === WebSocket.OPEN);
+    if (want === webLiveSubscribed) return;
+    try {
+        ws.send(JSON.stringify({
+            type: 'web_live_subscribe',
+            enabled: want,
+        }));
+        webLiveSubscribed = want;
+    } catch (_) {
+        webLiveSubscribed = false;
+    }
+}
+
+function onWebLiveFrame(evt) {
+    if (!webActivityLive() || !evt || !evt.data) return;
+    // Drop out-of-order frames from an older page/stream.
+    const ts = Number(evt.ts) || 0;
+    if (ts && ts < webLiveLastTs) return;
+    webLiveLastTs = ts;
+    const view = document.getElementById('web-live-view');
+    const img = document.getElementById('web-live-frame');
+    const placeholder = document.getElementById('web-live-placeholder');
+    const meta = document.getElementById('web-live-meta');
+    if (view) view.hidden = false;
+    if (placeholder) placeholder.hidden = true;
+    if (img) {
+        img.style.display = 'block';
+        img.src = evt.data;
+    }
+    if (meta) {
+        const when = ts ? new Date(ts).toLocaleTimeString() : new Date().toLocaleTimeString();
+        meta.textContent = `${evt.url || 'page'} · ${when}`;
+    }
+}
+
+function onWebLiveStatus(evt) {
+    const view = document.getElementById('web-live-view');
+    const img = document.getElementById('web-live-frame');
+    const placeholder = document.getElementById('web-live-placeholder');
+    const meta = document.getElementById('web-live-meta');
+    const status = evt && evt.status;
+    if (status === 'stopped' || status === 'disabled') {
+        webLiveSubscribed = false;
+        if (img) img.style.display = 'none';
+        if (meta) meta.textContent = '';
+        if (view && webActivityLive()) view.hidden = false;
+        if (placeholder) {
+            placeholder.hidden = false;
+            if (status === 'disabled') {
+                placeholder.textContent = evt.reason || 'Live view is disabled by the administrator.';
+            } else {
+                placeholder.textContent = 'Live view stopped.';
+            }
+        }
+    } else if (status === 'unsupported') {
+        // Keep the subscription flag: the server is still subscribed and the
+        // user turning Live off must still send the unsubscribe frame.
+        if (img) img.style.display = 'none';
+        if (meta) meta.textContent = '';
+        if (view && webActivityLive()) view.hidden = false;
+        if (placeholder) {
+            placeholder.hidden = false;
+            placeholder.textContent = evt.reason
+                ? `Live view needs Chromium: ${evt.reason}`
+                : 'Live view needs the Chromium engine.';
+        }
+    } else if (status === 'streaming') {
+        if (view) view.hidden = false;
+        if (placeholder) placeholder.hidden = true;
+    }
 }
 
 function appendWebActivityRow(evt) {
@@ -3384,6 +3498,10 @@ function connectWS() {
         updateConnectionStatus('connected');
         refreshRevertState();
         flushPendingControls();
+        // Resume the live browser view after a reconnect if it was on. The
+        // server's subscription is per session, so a fresh socket must re-ask.
+        webLiveSubscribed = false;
+        syncWebLiveSubscription();
         // (Re)arm the keepalive; clear any stale timer first.
         if (pingTimer) clearInterval(pingTimer);
         pingTimer = setInterval(() => {
@@ -3468,6 +3586,10 @@ function connectWS() {
             onToolProgress(data);
         } else if (data.type === 'web_activity') {
             appendWebActivityRow(data);
+        } else if (data.type === 'web_live_frame') {
+            onWebLiveFrame(data);
+        } else if (data.type === 'web_live_status') {
+            onWebLiveStatus(data);
         } else if (data.type === 'context') {
             updateContextUsage(data.tokens, data.usage_pct, data.severity, data);
         } else if (data.type === 'compacting') {
@@ -3653,6 +3775,7 @@ function connectWS() {
 
     ws.onclose = (event) => {
         wsConnected = false;
+        webLiveSubscribed = false;
         if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
         updateConnectionStatus('disconnected');
         if (pendingControls.length) {
@@ -4646,13 +4769,26 @@ const webActivityToggleBtn = document.getElementById('web-activity-toggle');
 const webActivityCloseBtn = document.getElementById('web-activity-close');
 const webActivityClearBtn = document.getElementById('web-activity-clear');
 const webActivityGraphicalBtn = document.getElementById('web-activity-graphical-toggle');
+const webActivityLiveBtn = document.getElementById('web-activity-live-toggle');
 
 if (webActivityToggleBtn) webActivityToggleBtn.addEventListener('click', toggleWebActivity);
 if (webActivityCloseBtn) webActivityCloseBtn.addEventListener('click', () => setWebActivityVisible(false));
 if (webActivityClearBtn) webActivityClearBtn.addEventListener('click', clearWebActivity);
 if (webActivityGraphicalBtn) webActivityGraphicalBtn.addEventListener('click', () => setWebActivityGraphical(!webActivityGraphical()));
+if (webActivityLiveBtn) webActivityLiveBtn.addEventListener('click', () => setWebActivityLive(!webActivityLive()));
 applyWebActivityVisibility();
 applyWebActivityGraphical();
+applyWebActivityLive();
+
+// Do not burn bandwidth streaming a background tab; resume on return.
+document.addEventListener('visibilitychange', () => {
+    if (webActivityLive()) syncWebLiveSubscription();
+});
+window.addEventListener('beforeunload', () => {
+    if (webLiveSubscribed && ws && ws.readyState === WebSocket.OPEN) {
+        try { ws.send(JSON.stringify({ type: 'web_live_subscribe', enabled: false })); } catch (_) {}
+    }
+});
 
 const importBtn = document.getElementById('import-btn');
 if (importBtn) {

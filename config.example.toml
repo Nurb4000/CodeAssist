@@ -298,6 +298,16 @@ idle_timeout_seconds = 900
 max_pages = 8
 viewport_width = 1280
 viewport_height = 800
+# Live Web Activity viewport: stream the page the browser tool is driving as
+# throttled JPEG frames (Chromium only, via the DevTools screencast). Off in the
+# UI until the user turns on Live; enabled here so the feature is available.
+live_view_enabled = true
+live_view_fps = 2
+live_view_quality = 50
+live_view_max_width = 960
+live_view_max_height = 600
+# Pause frames between turns so an idle page does not keep streaming.
+live_view_only_during_turn = true
 # Optional system Chrome/Chromium path. Empty uses Playwright's browser, then a
 # discovered system Chrome/Chromium as fallback.
 # executable_path = ""
