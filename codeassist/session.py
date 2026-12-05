@@ -50,7 +50,14 @@ def __getattr__(name: str) -> Path:  # PEP 562: module-level lazy attribute
         return _resolve_db_path()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
+
+# Web Activity history: same cap the panel renders, so the DB and DOM stay in
+# step. Older rows (and their screenshots) are pruned on insert.
+MAX_WEB_ACTIVITY_ROWS = 250
+# Screenshots are capped at 1 MB raw by the agent; keep a little headroom for
+# the base64 payload and drop anything pathological rather than bloat the DB.
+MAX_WEB_ACTIVITY_IMAGE_CHARS = 1_500_000
 
 
 class _DBPool:
@@ -277,6 +284,10 @@ async def init_db():
         if current_version < 23:
             await _add_v23_columns(db)
             current_version = 23
+
+        if current_version < 24:
+            await _add_v24_tables(db)
+            current_version = 24
 
         await db.execute(
             "INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)",
@@ -1041,6 +1052,38 @@ async def _add_v23_columns(db):
         await db.commit()
 
 
+async def _add_v24_tables(db):
+    """Persist the Web Activity monitor per session.
+
+    Only the text rows and explicit screenshots are stored; live-viewport frames
+    are continuous and deliberately not recorded. Image bytes are base64 text so
+    the normal SQLite backup/export path already carries them; the HTTP layer
+    serves them lazily by id instead of embedding them in the history JSON.
+    """
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS web_activity (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            method TEXT,
+            url TEXT,
+            success INTEGER NOT NULL DEFAULT 1,
+            status TEXT,
+            duration_ms INTEGER,
+            image_mime TEXT,
+            image_name TEXT,
+            image_size_kb REAL,
+            image_data TEXT
+        )
+    """)
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_web_activity_session_time "
+        "ON web_activity(session_id, created_at)"
+    )
+    await db.commit()
+
+
 async def _ensure_fts5_tables():
     """Create FTS5 virtual tables if they don't exist."""
     try:
@@ -1354,6 +1397,131 @@ class Session:
                 (workspace, now, self.id),
             )
             await db.commit()
+
+    # -- Web Activity history -------------------------------------------------
+
+    async def add_web_activity(self, payload: dict) -> str:
+        """Persist one Web Activity row (text plus an optional screenshot).
+
+        ``payload`` is the same dict carried by the live ``web_activity`` event,
+        so screenshots arrive as ``data:image/png;base64,...`` URLs. Rows are
+        pruned to :data:`MAX_WEB_ACTIVITY_ROWS` per session; live-viewport frames
+        never reach this method.
+        """
+        wid = str(uuid.uuid4())
+        now = datetime.now(UTC).isoformat()
+        image = payload.get("image") if isinstance(payload.get("image"), dict) else {}
+        image_mime = image_name = image_data = None
+        image_size_kb = None
+        if image:
+            image_name = image.get("name")
+            image_size_kb = image.get("size_kb")
+            raw = image.get("data")
+            if isinstance(raw, str) and raw:
+                if raw.startswith("data:"):
+                    header, _, encoded = raw.partition(",")
+                    if ";base64" in header:
+                        image_mime = header[5:].split(";", 1)[0] or "image/png"
+                        image_data = encoded
+                else:
+                    image_mime = "image/png"
+                    image_data = raw
+                # Keep the text row even when the image is dropped; a huge
+                # capture should not fail the whole audit entry.
+                if image_data and len(image_data) > MAX_WEB_ACTIVITY_IMAGE_CHARS:
+                    image_mime = image_data = None
+        async with get_db() as db:
+            await db.execute(
+                "INSERT INTO web_activity "
+                "(id, session_id, created_at, tool, method, url, success, status, "
+                " duration_ms, image_mime, image_name, image_size_kb, image_data) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    wid,
+                    self.id,
+                    now,
+                    str(payload.get("tool") or "tool"),
+                    payload.get("method"),
+                    payload.get("url"),
+                    1 if payload.get("success") else 0,
+                    payload.get("status"),
+                    payload.get("duration_ms"),
+                    image_mime,
+                    image_name,
+                    image_size_kb,
+                    image_data,
+                ),
+            )
+            await db.execute(
+                "DELETE FROM web_activity WHERE session_id = ? AND id NOT IN ("
+                "SELECT id FROM web_activity WHERE session_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+                (self.id, self.id, MAX_WEB_ACTIVITY_ROWS),
+            )
+            await db.commit()
+        return wid
+
+    async def get_web_activity(self, limit: int | None = None) -> list[dict]:
+        """Return this session's Web Activity rows oldest-first.
+
+        Image bytes are omitted; ``image.url`` points at the lazy image route so
+        loading a long history does not ship every screenshot in one response.
+        """
+        limit = MAX_WEB_ACTIVITY_ROWS if limit is None else int(limit)
+        limit = max(1, min(limit, MAX_WEB_ACTIVITY_ROWS))
+        async with get_db() as db:
+            cursor = await db.execute(
+                "SELECT id, created_at, tool, method, url, success, status, duration_ms, "
+                "image_mime, image_name, image_size_kb, "
+                "(image_data IS NOT NULL) AS has_image "
+                "FROM web_activity WHERE session_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (self.id, limit),
+            )
+            rows = await cursor.fetchall()
+        events: list[dict] = []
+        for row in reversed(rows):
+            event = {
+                "id": row["id"],
+                "created_at": row["created_at"],
+                "tool": row["tool"],
+                "method": row["method"],
+                "url": row["url"],
+                "success": bool(row["success"]),
+                "status": row["status"],
+                "duration_ms": row["duration_ms"],
+            }
+            if row["has_image"]:
+                event["image"] = {
+                    "name": row["image_name"],
+                    "size_kb": row["image_size_kb"],
+                    "mime": row["image_mime"],
+                    "url": f"/api/sessions/{self.id}/web_activity/{row['id']}/image",
+                }
+            events.append(event)
+        return events
+
+    async def get_web_activity_image(self, activity_id: str) -> dict | None:
+        """Return ``{"mime", "data"}`` for one stored screenshot, or None."""
+        async with get_db() as db:
+            cursor = await db.execute(
+                "SELECT image_mime, image_data FROM web_activity "
+                "WHERE id = ? AND session_id = ? AND image_data IS NOT NULL",
+                (activity_id, self.id),
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {"mime": row["image_mime"] or "image/png", "data": row["image_data"]}
+
+    async def clear_web_activity(self) -> int:
+        """Delete this session's stored Web Activity rows; return the count."""
+        async with get_db() as db:
+            cursor = await db.execute(
+                "DELETE FROM web_activity WHERE session_id = ?", (self.id,)
+            )
+            await db.commit()
+            return cursor.rowcount
 
     async def add_message(
         self,
@@ -1674,6 +1842,7 @@ class Session:
                 "DELETE FROM questions WHERE session_id = ?",
                 "DELETE FROM todos WHERE session_id = ?",
                 "DELETE FROM plan_tasks WHERE session_id = ?",
+                "DELETE FROM web_activity WHERE session_id = ?",
             )
             for stmt in scoped_deletes:
                 await db.execute(stmt, (self.id,))

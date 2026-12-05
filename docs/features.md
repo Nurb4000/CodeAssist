@@ -39,7 +39,7 @@ The default registry exposes <!-- COUNT:tools -->36<!-- /COUNT:tools --> tools; 
 
 - Playwright-backed `browser` tool (snapshot/click/fill/console/network) with loopback/LAN/public access policy, plus screenshots and vision-based image analysis.
 - `musicgen` talks to an external ACE-Step synthesis server; the `music` and `imagegen` skills produce structured prompts/payloads.
-- An optional **Web Activity** monitor (toggle in the sidebar footer) streams the URLs each `webfetch`/`http`/`browser`/`screenshot` call hits and their status in real time, so you can watch and audit web access as it happens. Turn on **Graphical** to also show screenshots the `browser` tool and the standalone `screenshot` tool capture, inline. Turn on **Live** for an opt-in streaming viewport of the active browser tab (Chromium only). See [Web Activity monitor](user-guide.md#web-activity-monitor).
+- An optional **Web Activity** monitor (toggle in the sidebar footer) streams the URLs each `webfetch`/`http`/`browser`/`screenshot` call hits and their status in real time, so you can watch and audit web access as it happens. Rows and explicit screenshots are persisted per session and restored when you return; live frames stay ephemeral. Turn on **Graphical** to also show screenshots the `browser` tool and the standalone `screenshot` tool capture, inline. Turn on **Live** for an opt-in streaming viewport of the active browser tab (Chromium only). See [Web Activity monitor](user-guide.md#web-activity-monitor).
 
 ## Administration and safety
 

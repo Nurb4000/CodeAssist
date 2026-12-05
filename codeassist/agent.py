@@ -1731,6 +1731,18 @@ class Agent:
             payload["image"] = image
         return AgentEvent("web_activity", payload)
 
+    async def _record_web_activity(self, event: "AgentEvent") -> None:
+        """Persist a Web Activity row for this session (best-effort).
+
+        The live event must still reach the UI if SQLite is briefly unavailable,
+        so a failed audit write is logged and swallowed rather than aborting the
+        turn. Live-viewport frames are not recorded anywhere.
+        """
+        try:
+            await self.session.add_web_activity(event.data)
+        except Exception:  # noqa: BLE001 - auditing must not break a tool turn
+            log.debug("Failed to persist web activity", exc_info=True)
+
     async def _confirmation_required(self, tool_name: str, arguments: dict, perm_action: str) -> bool:
         """Decide whether a tool call needs a user confirmation prompt.
 
@@ -3343,6 +3355,7 @@ class Agent:
                         })
                         wa = self._web_activity(tc, exc)
                         if wa is not None:
+                            await self._record_web_activity(wa)
                             yield wa
 
                     plan_mutated = False
@@ -3352,6 +3365,7 @@ class Agent:
                         yield AgentEvent("tool_result", {"id": tc.id, "name": tc.name, "output": truncated})
                         wa = self._web_activity(tc, result, duration_ms)
                         if wa is not None:
+                            await self._record_web_activity(wa)
                             yield wa
                         try:
                             await KnowledgeBase.log_tool_execution(

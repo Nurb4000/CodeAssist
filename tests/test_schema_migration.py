@@ -20,6 +20,7 @@ _POST_V14_TABLES = (
     "session_revert_state",
     "session_revert_redo",
     "file_restore_points",
+    "web_activity",
 )
 
 
