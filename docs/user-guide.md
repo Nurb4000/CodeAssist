@@ -277,6 +277,14 @@ when the last browser tab closes, so an idle session costs nothing. Treat the vi
 the browser directly: a page can show tokens, cookies or personal data. Frames are held in memory
 only — they are never written to disk or added to session history.
 
+The viewport mirrors the `browser` tool's page; it is not a separate tool the agent turns on. If the
+agent retrieves a page with `curl`/`webfetch` or uses the standalone `screenshot` tool, there is no
+live page to stream (the screenshot tool runs its own browser). To watch an agent work in real time,
+ask it to use `browser` and keep the tab open, for example: *"Open the site with the browser tool
+(not curl or screenshot), click through the flow, and leave the tab open — I'm watching the Live
+view."* By default frames pause between turns; set `live_view_only_during_turn = false` under
+`[browser]` if you want the last page to keep streaming while you read the response.
+
 ## Context checkpoints and resuming
 
 Long conversations can outgrow the model's context window. CodeAssist summarizes the older part of

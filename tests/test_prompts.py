@@ -8,6 +8,18 @@ def test_base_prompt_teaches_explicit_todo_status_updates():
     assert "Do not write status words" in BASE_PROMPT
 
 
+def test_base_prompt_routes_live_view_through_browser_tool():
+    """The Live viewport only mirrors the browser tool's page.
+
+    Steer live/preview requests to ``browser`` (and keep the tab open), and make
+    clear that the standalone ``screenshot`` tool runs its own browser session.
+    """
+    assert "Web Activity **Live** viewport streams whatever page the `browser` tool" in BASE_PROMPT
+    assert "instead of switching to curl or a screenshot" in BASE_PROMPT
+    assert "does not feed the Live view" in BASE_PROMPT
+    assert "Do not use shell `curl`/`wget`" in BASE_PROMPT
+
+
 class TestBuildOpenAiMessages:
     def test_plain_history_unchanged(self):
         history = [
