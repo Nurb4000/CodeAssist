@@ -266,6 +266,17 @@ captures a page, that PNG appears beneath the matching row — hidden by default
 graphical mode — so you can watch what pages actually show as the agent drives them. Images are
 capped in size and the count is bounded like the text rows.
 
+Toggle **Live** for a true live viewport: a small, streaming picture of the page the agent's
+`browser` tool is currently on, updating several times a second as it navigates and clicks. Unlike
+**Graphical** (which shows only screenshots that were already captured), **Live** streams the
+active tab continuously. It is off by default and opt-in per panel; your choice is remembered in
+`localStorage`. It requires the Chromium engine — Firefox and WebKit show a short "needs Chromium"
+message instead — and the server can disable it globally (`browser.live_view_enabled`). Frames
+stop when the panel is hidden, when you are not looking at the tab, between turns (by default), and
+when the last browser tab closes, so an idle session costs nothing. Treat the viewport like watching
+the browser directly: a page can show tokens, cookies or personal data. Frames are held in memory
+only — they are never written to disk or added to session history.
+
 ## Context checkpoints and resuming
 
 Long conversations can outgrow the model's context window. CodeAssist summarizes the older part of

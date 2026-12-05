@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .. import live_view
 from . import Tool, ToolResult, live_config, tool_error
 from .security import WorkspaceViolationError, validate_path
 
@@ -214,6 +215,11 @@ class BrowserActionError(RuntimeError):
 _active_session: ContextVar[str | None] = ContextVar(
     "browser_active_session", default=None
 )
+
+# Upper bound on one base64 screencast frame. A 960x600 JPEG is normally far
+# smaller; this only stops a pathological page (or a mis-set max dimension) from
+# pushing a multi-megabyte WebSocket message to every subscribed client.
+_MAX_LIVE_FRAME_CHARS = 512 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +418,13 @@ class _PageState:
     status: int | None = None
     title: str = ""
     last_used: float = field(default_factory=time.monotonic)
+    # Live-view (CDP screencast) state. Kept per page so multiple tabs can be
+    # started/stopped independently, though v1 only streams the active page.
+    cdp: Any = None
+    screencast_on: bool = False
+    frame_task: Any = None
+    pending_frame: dict | None = None
+    last_frame_at: float = 0.0
 
     def next_seq(self) -> int:
         self.seq += 1
@@ -486,6 +499,9 @@ class BrowserManager:
         self._sessions: dict[str, _SessionState] = {}
         self._launch_lock = asyncio.Lock()
         self._headed_warned = False
+        self._engine: str | None = None
+        # Per-session live-view subscription. Empty => no screencast capture.
+        self._live: dict[str, live_view.LiveOptions] = {}
 
     @property
     def running(self) -> bool:
@@ -571,6 +587,7 @@ class BrowserManager:
             if not headless and not self._headed_warned:
                 log.warning("browser.headless=false: a visible browser window will be used")
                 self._headed_warned = True
+            self._engine = engine
             log.debug(
                 "browser launched (engine=%s, version=%s, headless=%s, executable=%s)",
                 engine,
@@ -613,6 +630,191 @@ class BrowserManager:
                 await context.route("**/*", _guard)
         state.last_used = time.monotonic()
         return state
+
+    # -- live view (CDP screencast) -------------------------------------------
+
+    async def set_live_options(
+        self, session_id: str, options: live_view.LiveOptions | None
+    ) -> None:
+        """Start or stop the live viewport for one session.
+
+        Called by the server when a client subscribes/unsubscribes. Options are
+        remembered so a page opened later starts streaming automatically.
+        """
+        if options is None:
+            self._live.pop(session_id, None)
+        else:
+            self._live[session_id] = options
+        state = self._sessions.get(session_id)
+        if state is None:
+            return
+        # v1 streams only the active tab: streaming every open page would burn
+        # bandwidth in the background and make the viewport flicker between
+        # tabs. Other pages are stopped; switching tabs restarts the stream.
+        active = state.get_page() if options is not None else None
+        for page_state in list(state.pages.values()):
+            # Restart even the active page when options change so fps/quality
+            # apply immediately.
+            await self._stop_screencast(page_state)
+            if active is not None and page_state.id == active.id:
+                await self._maybe_start_screencast(state, page_state)
+
+    async def _maybe_start_screencast(
+        self, session: _SessionState, page_state: _PageState
+    ) -> None:
+        options = self._live.get(session.session_id)
+        if options is None or page_state.screencast_on:
+            return
+        if self._engine != "chromium":
+            await live_view.emit_status(
+                session.session_id,
+                "unsupported",
+                engine=self._engine or "unknown",
+                reason="Live view uses the Chromium DevTools screencast.",
+            )
+            return
+        try:
+            cdp = await session.context.new_cdp_session(page_state.page)
+        except Exception as exc:  # noqa: BLE001 - engine/version dependent
+            log.debug("Could not open CDP session for live view", exc_info=True)
+            await live_view.emit_status(
+                session.session_id,
+                "unsupported",
+                engine=self._engine or "unknown",
+                reason=str(exc)[:200],
+            )
+            return
+
+        def on_frame(event: dict) -> None:
+            # Playwright calls listeners from the event-loop thread. Schedule the
+            # async ack/publish work instead of awaiting inside the callback so a
+            # slow client can never stall CDP event dispatch.
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:  # pragma: no cover - loop gone at shutdown
+                return
+            loop.create_task(
+                self._handle_screencast_frame(
+                    session.session_id, page_state, cdp, event, options
+                )
+            )
+
+        cdp.on("Page.screencastFrame", on_frame)
+        try:
+            await cdp.send(
+                "Page.startScreencast",
+                {
+                    "format": "jpeg",
+                    "quality": int(options.quality),
+                    "maxWidth": int(options.max_width),
+                    "maxHeight": int(options.max_height),
+                    "everyNthFrame": 1,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Page.startScreencast failed", exc_info=True)
+            with contextlib.suppress(Exception):
+                await cdp.detach()
+            await live_view.emit_status(
+                session.session_id,
+                "unsupported",
+                engine=self._engine or "unknown",
+                reason=str(exc)[:200],
+            )
+            return
+
+        page_state.cdp = cdp
+        page_state.screencast_on = True
+        await live_view.emit_status(
+            session.session_id,
+            "streaming",
+            engine=self._engine,
+            page_id=page_state.id,
+            url=page_state.page.url,
+        )
+
+    async def _handle_screencast_frame(
+        self,
+        session_id: str,
+        page_state: _PageState,
+        cdp: Any,
+        event: dict,
+        options: live_view.LiveOptions,
+    ) -> None:
+        # Always acknowledge, even when the frame is throttled or dropped: an
+        # unacked frame stalls Chromium's screencast producer.
+        try:
+            await cdp.send(
+                "Page.screencastFrameAck",
+                {"sessionId": event.get("sessionId")},
+            )
+        except Exception:  # noqa: BLE001 - page may be closing
+            return
+        if not page_state.screencast_on or not live_view.is_subscribed(session_id):
+            return
+        data = event.get("data")
+        if not data or len(data) > _MAX_LIVE_FRAME_CHARS:
+            return
+        now = time.monotonic()
+        min_interval = 1.0 / max(float(options.fps), 0.1)
+        if now - page_state.last_frame_at < min_interval:
+            return
+        page_state.last_frame_at = now
+        try:
+            url = page_state.page.url
+        except Exception:  # noqa: BLE001 - page closed mid-frame
+            url = ""
+        page_state.pending_frame = {
+            "session_id": session_id,
+            "page_id": page_state.id,
+            "url": url,
+            "ts": int(time.time() * 1000),
+            "data": "data:image/jpeg;base64," + str(data),
+        }
+        # Latest-wins coalescing: one send in flight per page. A newer frame
+        # replaces the pending one instead of queueing an unbounded backlog.
+        if page_state.frame_task is None or page_state.frame_task.done():
+            page_state.frame_task = asyncio.create_task(
+                self._drain_frames(session_id, page_state)
+            )
+
+    async def _drain_frames(self, session_id: str, page_state: _PageState) -> None:
+        try:
+            while page_state.pending_frame is not None:
+                payload = page_state.pending_frame
+                page_state.pending_frame = None
+                await live_view.emit_frame(session_id, payload)
+        finally:
+            page_state.frame_task = None
+            # A frame may have arrived after the loop's last check but before
+            # this task cleared its handle; restart so it is not stranded.
+            if page_state.pending_frame is not None and page_state.screencast_on:
+                page_state.frame_task = asyncio.create_task(
+                    self._drain_frames(session_id, page_state)
+                )
+
+    async def _stop_screencast(self, page_state: _PageState) -> None:
+        # Flip the flags first so an in-flight frame handler returns early and
+        # cannot start a fresh drain while teardown is awaiting the old one.
+        page_state.screencast_on = False
+        page_state.pending_frame = None
+        task = page_state.frame_task
+        page_state.frame_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            # Await so a cancelled drain cannot linger past teardown (and so the
+            # event loop does not warn about a pending task). The task swallows
+            # nothing itself; cancellation is expected here.
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        cdp = page_state.cdp
+        page_state.cdp = None
+        if cdp is None:
+            return
+        with contextlib.suppress(Exception):
+            await cdp.send("Page.stopScreencast", {})
+        with contextlib.suppress(Exception):
+            await cdp.detach()
 
     async def _guard_request(
         self, route: Any, request: Any, session: _SessionState, cfg: Any
@@ -673,8 +875,13 @@ class BrowserManager:
         state = self._sessions.pop(session_id, None)
         if state is None:
             return
+        # Detach CDP screencasts before the context is torn down; otherwise the
+        # frame listeners can fire against a closing page.
+        for page_state in list(state.pages.values()):
+            await self._stop_screencast(page_state)
         with contextlib.suppress(Exception):
             await state.context.close()
+        self._live.pop(session_id, None)
 
     async def close_session(self, session_id: str) -> None:
         await self._close_session_state(session_id)
@@ -840,6 +1047,12 @@ class BrowserTool(Tool):
 
     def _session_id(self) -> str:
         return _active_session.get() or "__default__"
+
+    async def set_live_options(
+        self, session_id: str, options: live_view.LiveOptions | None
+    ) -> None:
+        """Forward a live-view subscribe/unsubscribe to the process manager."""
+        await self.manager.set_live_options(session_id, options)
 
     def _config(self) -> Any:
         cfg = live_config()
@@ -1202,9 +1415,15 @@ class BrowserTool(Tool):
         page_state = session.get_page(tab)
         if page_state is None:
             return tool_error(f"unknown tab '{tab}'")
+        await self.manager._stop_screencast(page_state)
         with contextlib.suppress(Exception):
             await page_state.page.close()
         session.remove_page(page_state.id)
+        # If the closed tab was active, follow the new active tab so the live
+        # view does not go dark until the next tool call opens one.
+        new_active = session.get_page()
+        if new_active is not None:
+            await self.manager._maybe_start_screencast(session, new_active)
         return ToolResult(output=f"Tab {page_state.id} closed.")
 
     # -- helpers ---------------------------------------------------------------
@@ -1219,6 +1438,7 @@ class BrowserTool(Tool):
             ]
             if candidates:
                 oldest = min(candidates, key=lambda ps: ps.last_used)
+                await self.manager._stop_screencast(oldest)
                 with contextlib.suppress(Exception):
                     await oldest.page.close()
                 session.remove_page(oldest.id)
@@ -1230,8 +1450,14 @@ class BrowserTool(Tool):
             page = await session.context.new_page()
         except Exception as exc:
             raise BrowserActionError(f"could not open a browser page: {exc}") from exc
+        # A new page becomes the active tab. Stop the old active stream first so
+        # only one page is ever screencasting for this session.
+        previous = session.get_page()
+        if previous is not None:
+            await self.manager._stop_screencast(previous)
         page_state = session.add_page(page)
         self._instrument(page_state)
+        await self.manager._maybe_start_screencast(session, page_state)
         return page_state
 
     def _instrument(self, page_state: _PageState) -> None:

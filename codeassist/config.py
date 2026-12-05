@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -377,6 +378,17 @@ class BrowserConfig:
     # None => add --no-sandbox only when running as root (Docker). Set false to
     # force the sandbox on, true to force it off.
     no_sandbox: bool | None = None
+    # Live Web Activity viewport (CDP screencast; Chromium only). Off at the UI
+    # level by default -- a user opts in per panel -- but enabled here so the
+    # feature is available. The global kill switch lets an admin disable it.
+    live_view_enabled: bool = True
+    live_view_fps: float = 2.0
+    live_view_quality: int = 50
+    live_view_max_width: int = 960
+    live_view_max_height: int = 600
+    # Suppress frames when no agent turn is in flight, so an idle page does not
+    # keep a socket busy between prompts.
+    live_view_only_during_turn: bool = True
 
 
 _BROWSER_ENGINES = ("chromium", "firefox", "webkit")
@@ -404,6 +416,20 @@ def _browser_config(raw: dict) -> BrowserConfig:
         if not isinstance(value, list):
             return []
         return [str(item).strip() for item in value if str(item).strip()]
+
+    def _clamped(name: str, default, low, high, cast):
+        try:
+            value = cast(raw.get(name, default))
+        except (TypeError, ValueError):
+            return default
+        if math.isnan(value):
+            return default
+        return max(low, min(high, value))
+
+    fps = _clamped("live_view_fps", 2.0, 0.5, 10.0, float)
+    quality = _clamped("live_view_quality", 50, 20, 90, int)
+    max_width = _clamped("live_view_max_width", 960, 160, 1920, int)
+    max_height = _clamped("live_view_max_height", 600, 160, 1920, int)
 
     no_sandbox = raw.get("no_sandbox")
     if no_sandbox is not None:
@@ -433,6 +459,12 @@ def _browser_config(raw: dict) -> BrowserConfig:
         viewport_height=_positive_int("viewport_height", 800),
         executable_path=str(raw.get("executable_path", "") or ""),
         no_sandbox=no_sandbox,
+        live_view_enabled=bool(raw.get("live_view_enabled", True)),
+        live_view_fps=fps,
+        live_view_quality=quality,
+        live_view_max_width=max_width,
+        live_view_max_height=max_height,
+        live_view_only_during_turn=bool(raw.get("live_view_only_during_turn", True)),
     )
 
 

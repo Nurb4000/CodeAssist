@@ -124,6 +124,18 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
      "label": "Allow private/LAN URLs",
      "description": "Let the browser tool navigate to RFC 1918 private/LAN hosts (10/8, 172.16/12, 192.168/16) without listing each one. Loopback is governed by Allow loopback URLs; link-local (cloud metadata) and reserved ranges stay blocked. Toggle live from Admin > Settings.",
      "group": "Browser", "restart_required": False},
+    {"key": "browser.live_view_enabled", "section": "browser", "field": "live_view_enabled", "type": "bool",
+     "label": "Enable live browser view",
+     "description": "Allow the Web Activity panel to stream the agent's browser page as live JPEG frames (Chromium only). Users still opt in per panel with the Live toggle; this is the global kill switch.",
+     "group": "Browser", "restart_required": False},
+    {"key": "browser.live_view_fps", "section": "browser", "field": "live_view_fps", "type": "float",
+     "label": "Live view default FPS",
+     "description": "Default live-view frame rate (0.5-10) used when a client does not request its own. Lower values use less CPU and bandwidth.",
+     "group": "Browser", "restart_required": False},
+    {"key": "browser.live_view_quality", "section": "browser", "field": "live_view_quality", "type": "int",
+     "label": "Live view default JPEG quality",
+     "description": "Default JPEG quality for live-view frames (20-90). Lower values are smaller and faster.",
+     "group": "Browser", "restart_required": False},
 
     # --- Remote test VM ---
     # Applied live because test_runner reads cfg.remote_test_vm via live_config()

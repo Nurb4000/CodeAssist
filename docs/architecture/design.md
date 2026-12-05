@@ -358,6 +358,9 @@ class WebFetchTool(Tool):
     # protocol) so the optional Web Activity panel can log the URL and status.
     # For action="screenshot", the PNG is parsed out of the result and attached to
     # that event (Agent._extract_browser_screenshot) for the panel's graphical mode.
+    # The panel's optional Live viewport is separate: BrowserManager drives
+    # Chromium's Page.startScreencast, and codeassist/live_view.py fans the JPEG
+    # frames out through the same session-scoped WebSocket broadcast.
 ```
 
 ### 5. System Prompt (`prompts.py`)

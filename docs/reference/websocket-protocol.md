@@ -30,11 +30,19 @@ Immediately after connecting, the server sends a capability frame before any
 turn starts:
 
 ```jsonc
-{"type": "protocol", "version": 2, "delivery": ["queue", "steer"]}
+{"type": "protocol", "version": 3, "delivery": ["queue", "steer"],
+ "features": ["web_live_view"]}
 ```
 
-Version 2 adds explicit follow-up delivery (`queue` or `steer`). Clients that
-omit `delivery` are still treated as `queue`, so older clients keep working.
+Version 2 adds explicit follow-up delivery (`queue` or `steer`) and the
+`steer_queued` / `steered` acknowledgement frames; clients that omit `delivery`
+are still treated as `queue`, so older clients keep working. Version 3 adds the
+`turn_idle` frame emitted after `turn_state` is cleared.
+
+`features` is an optional, additive capability hint: a client that does not
+recognise an entry simply ignores it. `web_live_view` means the server accepts
+`web_live_subscribe` and can emit `web_live_frame`; the admin can still disable
+it at runtime, in which case the subscribe reply is `status: "disabled"`.
 
 ## Client → Server Messages
 
@@ -81,6 +89,15 @@ omit `delivery` are still treated as `queue`, so older clients keep working.
 
 // Reject a dynamically loaded custom tool
 {"type": "reject_tool", "file_path": "..."}
+
+// Opt this session's browser page in/out of the live Web Activity viewport.
+// The stream is per session, so the last socket to turn it off (or disconnect)
+// stops it. Options are clamped server-side and are optional: omit them to use
+// the configured defaults. Frames arrive as `web_live_frame`; the reply is
+// `web_live_status`. Requires the Chromium engine; other engines reply status
+// "unsupported".
+{"type": "web_live_subscribe", "enabled": true}
+{"type": "web_live_subscribe", "enabled": true, "fps": 2, "quality": 50, "max_width": 960, "max_height": 600}
 ```
 
 ## Server → Client Messages
@@ -199,6 +216,20 @@ start a new turn after Stop.
 // of an in-flight turn (no `done`/`error`, no busy-state change).
 {"type": "automation_result", "automation_id": "...", "name": "nightly",
  "status": "ok", "output": "...", "error": "", "session_id": null}
+
+// One live browser viewport frame (JPEG data URL). Delivered only to sockets
+// that sent web_live_subscribe enabled=true for this session, and only while
+// the agent's browser tab is open and (by default) a turn is in flight. `ts` is
+// monotonic milliseconds, so clients can drop out-of-order frames.
+{"type": "web_live_frame", "page_id": "p1", "url": "http://localhost:5173/",
+ "ts": 1733450000123, "data": "data:image/jpeg;base64,..."}
+
+// Live view status. "streaming" acknowledges a subscribe; "stopped" a
+// successful unsubscribe; "disabled" the admin kill switch; "unsupported" a
+// non-Chromium engine (snapshot fallback is not implemented). `reason` is a
+// human-readable detail where available.
+{"type": "web_live_status", "status": "streaming"}
+{"type": "web_live_status", "status": "unsupported", "reason": "..."}
 ```
 
 ## Client State Model

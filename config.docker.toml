@@ -134,3 +134,11 @@ idle_timeout_seconds = 900
 max_pages = 8
 viewport_width = 1280
 viewport_height = 800
+# Live Web Activity viewport (Chromium CDP screencast). Off in the UI until the
+# user turns on Live; the global switch is here.
+live_view_enabled = true
+live_view_fps = 2
+live_view_quality = 50
+live_view_max_width = 960
+live_view_max_height = 600
+live_view_only_during_turn = true
