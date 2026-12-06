@@ -2300,6 +2300,12 @@ body.is-working .mode-dot {
     font-family: system-ui, -apple-system, sans-serif;
     font-size: 12px;
 }
+/* The explicit `display: flex` above beats the UA `[hidden] { display: none }`
+   rule (equal specificity, author stylesheet wins), so the note would stay on
+   top of the image when JS sets `placeholder.hidden`. Match it to hide. */
+.web-live-placeholder[hidden] {
+    display: none;
+}
 .web-live-meta {
     position: absolute;
     left: 0;
