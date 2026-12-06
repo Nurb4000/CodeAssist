@@ -9,7 +9,7 @@ Main chat screen switched to web activity
 Tool calling permissions
 <img width="932" height="624" alt="image" src="https://github.com/user-attachments/assets/b09dfc15-d214-4665-af36-b59c2a63d6f5" />
 
-
+Session Progress tracking
 <img width="831" height="411" alt="image" src="https://github.com/user-attachments/assets/cb468233-6407-4c73-b775-46a32fc54d02" />
 
 <img width="786" height="394" alt="image" src="https://github.com/user-attachments/assets/c778bf52-9c31-4982-8cb5-84ebbb844c2a" />
