@@ -2181,7 +2181,10 @@ body.is-working .mode-dot {
     top: 12px;
     right: 12px;
     bottom: 12px;
-    width: min(460px, 90vw);
+    /* Width is user-resizable (drag the left edge); --wa-panel-width tracks it
+       so the chat column can reflow against the real width. The fallback keeps
+       the old static size when JS has not run yet. */
+    width: var(--wa-panel-width, min(460px, 90vw));
     display: flex;
     flex-direction: column;
     background: var(--bg-secondary);
@@ -2190,6 +2193,23 @@ body.is-working .mode-dot {
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
     z-index: 25;
     overflow: hidden;
+}
+
+/* A thin grab bar on the panel's left edge. Transparent until hovered/active so
+   it never eats clickable header buttons; the cursor signals it is draggable. */
+.web-activity-resize {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 8px;
+    cursor: ew-resize;
+    background: transparent;
+    z-index: 3;
+}
+.web-activity-resize:hover,
+.web-activity-resize.active {
+    background: var(--border);
 }
 /* JS toggles visibility by setting the `hidden` attribute, but the base rule's
    display:flex (class specificity) beats the browser's UA [hidden] rule. This
@@ -2202,7 +2222,9 @@ body.is-working .mode-dot {
     instead of overlaying the chat: hide the sidebar (and reveal its toggle),
     then constrain every chat-flow child so the transcript + input sit in a
     left column and the panel keeps its own right column. No overlap. The
-    480px leaves a hair more than the panel's 460px width so the two never touch. */
+    constraint reads --wa-panel-width (the panel's outer width) so the chat
+    shrinks or grows as the panel is resized; the 12px panel margin stays the
+    gap between them. */
 #app.web-activity-open #sidebar {
     display: none;
 }
@@ -2210,7 +2232,7 @@ body.is-working .mode-dot {
     display: flex;
 }
 #app.web-activity-open #chat-area > *:not(#web-activity-panel) {
-    max-width: calc(100% - 480px);
+    max-width: calc(100% - var(--wa-panel-width, 480px));
 }
 /* The compose box is normally centered (margin: 0 auto); un-center it so the
    width constraint keeps it in the left column instead of straddling the panel. */

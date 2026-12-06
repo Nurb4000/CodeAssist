@@ -4870,6 +4870,91 @@ const webActivityCloseBtn = document.getElementById('web-activity-close');
 const webActivityClearBtn = document.getElementById('web-activity-clear');
 const webActivityGraphicalBtn = document.getElementById('web-activity-graphical-toggle');
 const webActivityLiveBtn = document.getElementById('web-activity-live-toggle');
+const webActivityResizeEl = document.getElementById('web-activity-resize');
+
+// The panel width is user-resizable (drag the left grab bar) and persisted so a
+// choice survives reloads. --wa-panel-width tracks the outer width so the chat
+// column reflows against it; the fallback keeps the old static size pre-JS.
+const WEB_ACTIVITY_PANEL_WIDTH_KEY = 'codeassist:webActivityPanelWidth';
+const WA_PANEL_MIN = 320; // px
+const WA_PANEL_MAX = Math.round(window.innerWidth * 0.9); // mirrors the CSS 90vw cap
+const WA_PANEL_DEFAULT = Math.min(460, WA_PANEL_MAX);
+
+function applyWebActivityPanelWidth() {
+    const panel = webActivityPanelEl;
+    if (!panel) return;
+    let width = WA_PANEL_DEFAULT;
+    try {
+        const n = parseInt(localStorage.getItem(WEB_ACTIVITY_PANEL_WIDTH_KEY), 10);
+        if (!Number.isNaN(n)) width = Math.min(WA_PANEL_MAX, Math.max(WA_PANEL_MIN, n));
+    } catch (_) {}
+    panel.style.width = width + 'px';
+    document.documentElement.style.setProperty('--wa-panel-width', width + 'px');
+}
+
+// Drag the left edge to resize. Only width changes; the panel stays pinned to
+// the top-right. The chat column reflows because it reads --wa-panel-width.
+function initWebActivityResize() {
+    const handle = webActivityResizeEl;
+    const panel = webActivityPanelEl;
+    if (!handle || !panel) return;
+    let dragging = false;
+    let startX = 0;
+    let startWidth = 0;
+    // The width last applied. Tracked explicitly (not read back from offsetWidth,
+    // which jsdom and some layouts do not report) so the persisted value is exact.
+    let lastWidth = panel.offsetWidth;
+
+    function clientX(evt) {
+        return evt.touches ? evt.touches[0].clientX : evt.clientX;
+    }
+
+    function onDown(evt) {
+        evt.preventDefault();
+        dragging = true;
+        startX = clientX(evt);
+        startWidth = panel.offsetWidth;
+        handle.classList.add('active');
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'ew-resize';
+    }
+
+    function onMove(evt) {
+        if (!dragging) return;
+        lastWidth = Math.min(
+            WA_PANEL_MAX,
+            Math.max(WA_PANEL_MIN, startWidth + (clientX(evt) - startX)),
+        );
+        panel.style.width = lastWidth + 'px';
+        document.documentElement.style.setProperty('--wa-panel-width', lastWidth + 'px');
+    }
+
+    function onUp() {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove('active');
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        try {
+            localStorage.setItem(WEB_ACTIVITY_PANEL_WIDTH_KEY, String(lastWidth));
+        } catch (_) {}
+    }
+
+    handle.addEventListener('mousedown', onDown);
+    handle.addEventListener('touchstart', onDown, { passive: false });
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('touchend', onUp);
+}
+
+// Keep the panel within bounds if the browser window shrinks below its size.
+function clampWebActivityPanelWidth() {
+    if (!webActivityPanelEl) return;
+    if (webActivityPanelEl.offsetWidth > WA_PANEL_MAX) {
+        applyWebActivityPanelWidth();
+    }
+}
 
 if (webActivityToggleBtn) webActivityToggleBtn.addEventListener('click', toggleWebActivity);
 if (webActivityCloseBtn) webActivityCloseBtn.addEventListener('click', () => setWebActivityVisible(false));
@@ -4888,6 +4973,9 @@ if (webLiveViewEl) {
 applyWebActivityVisibility();
 applyWebActivityGraphical();
 applyWebActivityLive();
+applyWebActivityPanelWidth();
+initWebActivityResize();
+window.addEventListener('resize', clampWebActivityPanelWidth);
 
 // Do not burn bandwidth streaming a background tab; resume on return.
 document.addEventListener('visibilitychange', () => {
