@@ -221,6 +221,11 @@ _active_session: ContextVar[str | None] = ContextVar(
 # pushing a multi-megabyte WebSocket message to every subscribed client.
 _MAX_LIVE_FRAME_CHARS = 512 * 1024
 
+# Clamp one user scroll sent from the live viewport. A wheel notch is typically
+# ~100px; this only prevents a buggy/malicious client from flinging the page by
+# an arbitrary amount on a single frame.
+_MAX_LIVE_SCROLL = 2000.0
+
 
 # ---------------------------------------------------------------------------
 # URL policy
@@ -659,6 +664,47 @@ class BrowserManager:
             if active is not None and page_state.id == active.id:
                 await self._maybe_start_screencast(state, page_state)
 
+    async def scroll_live(
+        self, session_id: str, delta_y: float, delta_x: float = 0.0
+    ) -> bool:
+        """Scroll the active page on behalf of a live-view observer.
+
+        A screencast frame only contains the browser viewport, so a page taller
+        than that viewport cannot be panned by scrolling the panel. Forwarding
+        the wheel to the real page keeps the stream live and lets an observer
+        see forms/actions below the fold. Only scroll movement is accepted --
+        no clicks, typing, or navigation -- and the deltas are clamped.
+        """
+        try:
+            dy = max(-_MAX_LIVE_SCROLL, min(_MAX_LIVE_SCROLL, float(delta_y)))
+            dx = max(-_MAX_LIVE_SCROLL, min(_MAX_LIVE_SCROLL, float(delta_x)))
+        except (TypeError, ValueError):
+            return False
+        if dy == 0 and dx == 0:
+            return False
+        state = self._sessions.get(session_id)
+        if state is None:
+            return False
+        # Share the session lock with agent actions so a viewer's wheel cannot
+        # interleave with a click/fill already driving the same page.
+        async with state.lock:
+            page_state = state.get_page()
+            if page_state is None:
+                return False
+            try:
+                viewport = getattr(page_state.page, "viewport_size", None) or {}
+                # Wheel events target the element under the pointer. The center
+                # of the viewport is the least surprising target for a scroll.
+                x = float(viewport.get("width", 800)) / 2.0
+                y = float(viewport.get("height", 600)) / 2.0
+                await page_state.page.mouse.move(x, y)
+                await page_state.page.mouse.wheel(dx, dy)
+            except Exception:  # page may close mid-scroll
+                log.debug("Live view scroll failed", exc_info=True)
+                return False
+            page_state.last_used = time.monotonic()
+            return True
+
     async def _maybe_start_screencast(
         self, session: _SessionState, page_state: _PageState
     ) -> None:
@@ -1053,6 +1099,12 @@ class BrowserTool(Tool):
     ) -> None:
         """Forward a live-view subscribe/unsubscribe to the process manager."""
         await self.manager.set_live_options(session_id, options)
+
+    async def scroll_live(
+        self, session_id: str, delta_y: float, delta_x: float = 0.0
+    ) -> bool:
+        """Forward a live-view wheel scroll to the session's active page."""
+        return await self.manager.scroll_live(session_id, delta_y, delta_x)
 
     def _config(self) -> Any:
         cfg = live_config()

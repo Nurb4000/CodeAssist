@@ -386,6 +386,9 @@ class BrowserConfig:
     live_view_quality: int = 50
     live_view_max_width: int = 960
     live_view_max_height: int = 600
+    # Let a viewer wheel-scroll the live viewport. Only scroll movement is
+    # forwarded (no clicks/typing); set false for strictly read-only observation.
+    live_view_allow_scroll: bool = True
     # Suppress frames when no agent turn is in flight, so an idle page does not
     # keep a socket busy between prompts.
     live_view_only_during_turn: bool = True
@@ -464,6 +467,7 @@ def _browser_config(raw: dict) -> BrowserConfig:
         live_view_quality=quality,
         live_view_max_width=max_width,
         live_view_max_height=max_height,
+        live_view_allow_scroll=bool(raw.get("live_view_allow_scroll", True)),
         live_view_only_during_turn=bool(raw.get("live_view_only_during_turn", True)),
     )
 

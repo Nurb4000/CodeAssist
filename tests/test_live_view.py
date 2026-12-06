@@ -7,15 +7,18 @@ itself is optional, so the browser tests use small fakes and never import it.
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
 from codeassist import live_view
 from codeassist.config import _browser_config
 from codeassist.tools.browser import (
-    BrowserManager,
     _MAX_LIVE_FRAME_CHARS,
+    _MAX_LIVE_SCROLL,
+    BrowserManager,
     _PageState,
     _SessionState,
 )
@@ -105,6 +108,7 @@ def test_browser_config_clamps_live_view_fields():
             "live_view_quality": 1,
             "live_view_max_width": 99999,
             "live_view_max_height": 5,
+            "live_view_allow_scroll": False,
         }
     )
     assert cfg.live_view_enabled is True
@@ -112,6 +116,34 @@ def test_browser_config_clamps_live_view_fields():
     assert cfg.live_view_quality == 20
     assert cfg.live_view_max_width == 1920
     assert cfg.live_view_max_height == 160
+    assert cfg.live_view_allow_scroll is False
+
+
+@pytest.mark.asyncio
+async def test_request_frames_allows_a_short_burst_between_turns():
+    delivered = _capture_sink()
+    live_view.subscribe("s1")
+    # No turn and no user activity yet: dropped.
+    assert await live_view.emit_frame("s1", {"data": "x"}) is False
+    assert delivered == []
+
+    live_view.request_frames("s1", seconds=0.05)
+    assert await live_view.emit_frame("s1", {"data": "scrolled"}) is True
+    assert delivered[-1][0]["data"] == "scrolled"
+
+    await asyncio.sleep(0.06)
+    assert await live_view.emit_frame("s1", {"data": "late"}) is False
+
+
+@pytest.mark.asyncio
+async def test_unsubscribe_clears_pending_frame_activity():
+    _capture_sink()
+    live_view.subscribe("s1")
+    live_view.request_frames("s1")
+    live_view.unsubscribe("s1")
+    # Re-subscribing must not inherit the old scroll window.
+    live_view.subscribe("s1")
+    assert await live_view.emit_frame("s1", {"data": "x"}) is False
 
 
 @pytest.mark.asyncio
@@ -334,4 +366,77 @@ async def test_closing_session_stops_screencast_before_context():
     assert cdp.detached is True
     assert state.context.closed is True
     assert "sess" not in manager._sessions
+
+
+# ---------------------------------------------------------------------------
+# Live viewport scrolling
+# ---------------------------------------------------------------------------
+
+
+class _FakeMouse:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    async def move(self, x: float, y: float) -> None:
+        self.calls.append(("move", x, y))
+
+    async def wheel(self, dx: float, dy: float) -> None:
+        self.calls.append(("wheel", dx, dy))
+
+
+class _FakePage:
+    url = "http://localhost:5173/"
+    viewport_size: ClassVar[dict[str, int]] = {"width": 1000, "height": 800}
+
+    def __init__(self) -> None:
+        self.mouse = _FakeMouse()
+
+
+def _manager_with_fake_page():
+    manager = BrowserManager()
+    page = _FakePage()
+    state = _SessionState("sess", _FakeContext(_FakeCdp()))
+    state.add_page(page)
+    manager._sessions[state.session_id] = state
+    return manager, page
+
+
+@pytest.mark.asyncio
+async def test_scroll_live_moves_the_active_page():
+    manager, page = _manager_with_fake_page()
+
+    assert await manager.scroll_live("sess", 240) is True
+    # Wheel events target the element under the pointer, so move to the page
+    # center first, then apply the scroll.
+    assert page.mouse.calls == [("move", 500.0, 400.0), ("wheel", 0.0, 240.0)]
+
+
+@pytest.mark.asyncio
+async def test_scroll_live_clamps_and_ignores_bad_input():
+    manager, page = _manager_with_fake_page()
+
+    assert await manager.scroll_live("sess", 99999) is True
+    assert page.mouse.calls[-1] == ("wheel", 0.0, _MAX_LIVE_SCROLL)
+    assert await manager.scroll_live("sess", "nope") is False
+    assert await manager.scroll_live("missing", 10) is False
+    assert await manager.scroll_live("sess", 0) is False
+
+
+@pytest.mark.asyncio
+async def test_scroll_live_swallows_page_errors():
+    manager = BrowserManager()
+
+    class _BrokenMouse:
+        async def move(self, x, y):
+            raise RuntimeError("page closed")
+
+        async def wheel(self, dx, dy):
+            raise RuntimeError("page closed")
+
+    page = SimpleNamespace(url="http://localhost/", viewport_size=None, mouse=_BrokenMouse())
+    state = _SessionState("sess", _FakeContext(_FakeCdp()))
+    state.add_page(page)
+    manager._sessions[state.session_id] = state
+
+    assert await manager.scroll_live("sess", 100) is False
     assert "sess" not in manager._live

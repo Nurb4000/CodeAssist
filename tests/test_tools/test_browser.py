@@ -513,6 +513,23 @@ async def test_browser_live_view_streams_chromium_frames(tmp_path, monkeypatch):
         assert first["page_id"]
         assert base.rstrip("/") in first["url"]
 
+        # A frame only covers the viewport. Forwarding a wheel must move the
+        # real page so an observer can reach content below the fold.
+        page_state = manager._sessions[sid].get_page()
+        await page_state.page.evaluate(
+            "document.body.style.minHeight = '4000px';"
+            "document.documentElement.style.scrollBehavior = 'auto';"
+        )
+        before = await page_state.page.evaluate("window.scrollY")
+        assert await manager.scroll_live(sid, 1200) is True
+        after = before
+        for _ in range(40):
+            after = await page_state.page.evaluate("window.scrollY")
+            if after > before:
+                break
+            await asyncio.sleep(0.05)
+        assert after > before, f"wheel did not scroll the page ({before} -> {after})"
+
         # Unsubscribing must stop the stream even if Chromium has frames queued.
         await manager.set_live_options(sid, None)
         live_view.unsubscribe(sid)

@@ -118,3 +118,65 @@ def test_disconnect_only_releases_when_last_subscriber_leaves(live_client):
         _read_until(first, "web_live_status")
 
     assert not live_view.is_subscribed(sid)
+
+
+def test_scroll_forwards_to_the_active_browser_page(live_client, monkeypatch):
+    sid = f"live-{uuid.uuid4()}"
+    tool = server.tools.get("browser")
+    calls: list[tuple] = []
+
+    async def fake_scroll(session_id, delta_y, delta_x=0.0):
+        calls.append((session_id, delta_y, delta_x))
+        return True
+
+    monkeypatch.setattr(tool, "scroll_live", fake_scroll)
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "web_live_subscribe", "enabled": True})
+        _read_until(ws, "web_live_status")
+        ws.send_json({"type": "web_live_scroll", "delta_y": 240})
+        # Messages are handled in order, so the subscribe reply below proves the
+        # scroll handler has run.
+        ws.send_json({"type": "web_live_subscribe", "enabled": False})
+        _read_until(ws, "web_live_status")
+
+    assert calls == [(sid, 240, 0.0)]
+
+
+def test_scroll_requires_a_live_subscription(live_client, monkeypatch):
+    sid = f"live-{uuid.uuid4()}"
+    tool = server.tools.get("browser")
+    calls: list[tuple] = []
+
+    async def fake_scroll(session_id, delta_y, delta_x=0.0):
+        calls.append((session_id, delta_y, delta_x))
+        return True
+
+    monkeypatch.setattr(tool, "scroll_live", fake_scroll)
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "web_live_scroll", "delta_y": 240})
+        ws.send_json({"type": "web_live_subscribe", "enabled": False})
+        _read_until(ws, "web_live_status")
+
+    assert calls == []
+
+
+def test_scroll_is_ignored_when_admin_disables_it(live_client, monkeypatch):
+    sid = f"live-{uuid.uuid4()}"
+    cfg = server.get_config()
+    monkeypatch.setattr(cfg.browser, "live_view_allow_scroll", False)
+    tool = server.tools.get("browser")
+    calls: list[tuple] = []
+
+    async def fake_scroll(session_id, delta_y, delta_x=0.0):
+        calls.append((session_id, delta_y, delta_x))
+        return True
+
+    monkeypatch.setattr(tool, "scroll_live", fake_scroll)
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "web_live_subscribe", "enabled": True})
+        _read_until(ws, "web_live_status")
+        ws.send_json({"type": "web_live_scroll", "delta_y": 240})
+        ws.send_json({"type": "web_live_subscribe", "enabled": False})
+        _read_until(ws, "web_live_status")
+
+    assert calls == []

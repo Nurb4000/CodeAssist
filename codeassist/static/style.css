@@ -2276,6 +2276,7 @@ body.is-working .mode-dot {
     background: var(--bg-tertiary);
     aspect-ratio: 16 / 10;
     max-height: 38vh;
+    overscroll-behavior: contain;
 }
 .web-live-view img {
     display: none;
@@ -2283,6 +2284,9 @@ body.is-working .mode-dot {
     height: 100%;
     object-fit: contain;
     background: #000;
+    /* A frame is viewport-only; the wheel over the picture scrolls the real
+       page. The cursor stays default while only the placeholder is shown. */
+    cursor: ns-resize;
 }
 .web-live-placeholder {
     position: absolute;

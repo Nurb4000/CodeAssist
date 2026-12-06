@@ -98,6 +98,14 @@ it at runtime, in which case the subscribe reply is `status: "disabled"`.
 // "unsupported".
 {"type": "web_live_subscribe", "enabled": true}
 {"type": "web_live_subscribe", "enabled": true, "fps": 2, "quality": 50, "max_width": 960, "max_height": 600}
+
+// Scroll the page being shown in the live viewport. A screencast frame is only
+// the browser viewport, so this lets an observer reach content below the fold.
+// Only wheel movement is accepted (never clicks, typing, or navigation); deltas
+// are clamped server-side. Requires an active live subscription and is ignored
+// when `browser.live_view_allow_scroll` is false. Frames are allowed briefly
+// even between turns so the new scroll position is visible.
+{"type": "web_live_scroll", "delta_y": 240, "delta_x": 0}
 ```
 
 ## Server → Client Messages
@@ -227,8 +235,9 @@ start a new turn after Stop.
 
 // One live browser viewport frame (JPEG data URL). Delivered only to sockets
 // that sent web_live_subscribe enabled=true for this session, and only while
-// the agent's browser tab is open and (by default) a turn is in flight. `ts` is
-// monotonic milliseconds, so clients can drop out-of-order frames.
+// the agent's browser tab is open and (by default) a turn is in flight or the
+// viewer recently scrolled (web_live_scroll). `ts` is monotonic milliseconds,
+// so clients can drop out-of-order frames.
 {"type": "web_live_frame", "page_id": "p1", "url": "http://localhost:5173/",
  "ts": 1733450000123, "data": "data:image/jpeg;base64,..."}
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -56,6 +57,12 @@ _subscriptions: dict[str, LiveOptions] = {}
 _active_turns: set[str] = set()
 _frame_sink: FrameSink | None = None
 _only_during_turn = True
+
+# A user scroll is a short interaction, not an agent turn. Allow frames for a
+# few seconds after one so the new scroll position is visible even when
+# ``only_during_turn`` would otherwise suppress the stream.
+_activity_until: dict[str, float] = {}
+ACTIVITY_WINDOW_SECONDS = 5.0
 
 
 def _clamp(value: float, low: float, high: float, default: float) -> float:
@@ -130,9 +137,38 @@ def subscribe(session_id: str, options: LiveOptions | None = None) -> LiveOption
     return opts
 
 
+def request_frames(session_id: str, seconds: float = ACTIVITY_WINDOW_SECONDS) -> None:
+    """Allow frames for *session_id* for a short window.
+
+    Used when the user scrolls the live viewport between turns: the screencast
+    is still running, but ``only_during_turn`` would otherwise suppress the
+    frame that shows the new scroll position. A non-positive window clears any
+    pending allowance.
+    """
+    try:
+        window = max(0.0, float(seconds))
+    except (TypeError, ValueError):
+        window = ACTIVITY_WINDOW_SECONDS
+    if window <= 0:
+        _activity_until.pop(session_id, None)
+        return
+    _activity_until[session_id] = time.monotonic() + window
+
+
+def _frames_requested(session_id: str) -> bool:
+    until = _activity_until.get(session_id)
+    if until is None:
+        return False
+    if time.monotonic() < until:
+        return True
+    _activity_until.pop(session_id, None)
+    return False
+
+
 def unsubscribe(session_id: str) -> None:
     """Disable the live view for *session_id*. Safe if never subscribed."""
     _subscriptions.pop(session_id, None)
+    _activity_until.pop(session_id, None)
 
 
 def is_subscribed(session_id: str) -> bool:
@@ -159,6 +195,7 @@ def reset() -> None:
     """Clear all state. Used by shutdown and tests."""
     _subscriptions.clear()
     _active_turns.clear()
+    _activity_until.clear()
 
 
 async def emit_frame(session_id: str, payload: dict) -> bool:
@@ -169,7 +206,11 @@ async def emit_frame(session_id: str, payload: dict) -> bool:
     """
     if session_id not in _subscriptions:
         return False
-    if _only_during_turn and session_id not in _active_turns:
+    if (
+        _only_during_turn
+        and session_id not in _active_turns
+        and not _frames_requested(session_id)
+    ):
         return False
     sink = _frame_sink
     if sink is None:
