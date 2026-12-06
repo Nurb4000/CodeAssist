@@ -6,8 +6,9 @@ The main chat screen with session history
 <img width="1330" height="827" alt="image" src="https://github.com/user-attachments/assets/7515a2ff-f2a0-4168-8ff6-f6dc27ed2b3a" />
 Main chat screen switched to web activity
 <img width="1599" height="839" alt="image" src="https://github.com/user-attachments/assets/103f72d2-39ed-43fb-8e98-a290544f298a" />
+Tool calling permissions
+<img width="932" height="624" alt="image" src="https://github.com/user-attachments/assets/b09dfc15-d214-4665-af36-b59c2a63d6f5" />
 
-<img width="844" height="624" alt="image" src="https://github.com/user-attachments/assets/699085b7-b580-4fbc-b34a-c157a8134ab7" />
 
 <img width="831" height="411" alt="image" src="https://github.com/user-attachments/assets/cb468233-6407-4c73-b775-46a32fc54d02" />
 
