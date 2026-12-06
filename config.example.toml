@@ -306,6 +306,10 @@ live_view_fps = 2
 live_view_quality = 50
 live_view_max_width = 960
 live_view_max_height = 600
+# Let a viewer wheel-scroll the live viewport so content below the browser
+# viewport is visible. Only scroll movement is forwarded; clicks and typing are
+# never sent. Set false for strictly read-only observation.
+live_view_allow_scroll = true
 # Pause frames between turns so an idle page does not keep streaming.
 live_view_only_during_turn = true
 # Optional system Chrome/Chromium path. Empty uses Playwright's browser, then a

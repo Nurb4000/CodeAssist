@@ -141,4 +141,5 @@ live_view_fps = 2
 live_view_quality = 50
 live_view_max_width = 960
 live_view_max_height = 600
+live_view_allow_scroll = true
 live_view_only_during_turn = true

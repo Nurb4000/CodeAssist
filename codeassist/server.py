@@ -1639,6 +1639,38 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     })
                 continue
 
+            if data.get("type") == "web_live_scroll":
+                # Wheel input from the live viewport: move the real page so the
+                # observer can see content below the browser's viewport. Only
+                # scroll movement is accepted; never clicks, typing, or
+                # navigation. The screencast frame that follows shows the result.
+                if not cfg.browser.live_view_enabled or not getattr(
+                    cfg.browser, "live_view_allow_scroll", True
+                ):
+                    continue
+                if not _ws_live.get(websocket) or not live_view.is_subscribed(session_id):
+                    continue
+                browser_tool = tools.get("browser") if tools else None
+                if browser_tool is None or not hasattr(browser_tool, "scroll_live"):
+                    continue
+                # Open the frame gate first: scrolling triggers a fresh frame,
+                # which must not be dropped just because no turn is in flight.
+                live_view.request_frames(session_id)
+                try:
+                    await asyncio.wait_for(
+                        browser_tool.scroll_live(
+                            session_id,
+                            data.get("delta_y", 0),
+                            data.get("delta_x", 0),
+                        ),
+                        timeout=2.0,
+                    )
+                except Exception:  # input handling is best-effort
+                    log.debug(
+                        "Live view scroll failed for %s", session_id, exc_info=True
+                    )
+                continue
+
             if data.get("type") == "user_message":
                 # Missing delivery means queue: older clients keep their
                 # fire-and-forget behaviour and never split a running turn.

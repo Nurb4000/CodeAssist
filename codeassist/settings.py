@@ -136,6 +136,10 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
      "label": "Live view default JPEG quality",
      "description": "Default JPEG quality for live-view frames (20-90). Lower values are smaller and faster.",
      "group": "Browser", "restart_required": False},
+    {"key": "browser.live_view_allow_scroll", "section": "browser", "field": "live_view_allow_scroll", "type": "bool",
+     "label": "Allow scrolling in live view",
+     "description": "Let a viewer wheel-scroll the live viewport so content below the browser viewport is visible. Only scroll movement is forwarded; clicks and typing are never sent. Turn off for strictly read-only observation.",
+     "group": "Browser", "restart_required": False},
 
     # --- Remote test VM ---
     # Applied live because test_runner reads cfg.remote_test_vm via live_config()

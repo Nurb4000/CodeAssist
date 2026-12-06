@@ -365,7 +365,10 @@ class WebFetchTool(Tool):
     # The panel's optional Live viewport is separate: BrowserManager drives
     # Chromium's Page.startScreencast, and codeassist/live_view.py fans the JPEG
     # frames out through the same session-scoped WebSocket broadcast. Live frames
-    # are never persisted.
+    # are never persisted. A frame only covers the browser viewport, so a
+    # `web_live_scroll` client message forwards wheel deltas to the real page
+    # (via page.mouse.wheel) and briefly opens the frame gate outside a turn;
+    # clicks and typing are never forwarded.
 ```
 
 ### 5. System Prompt (`prompts.py`)

@@ -1451,6 +1451,44 @@ function syncWebLiveSubscription() {
     }
 }
 
+// A live frame is only the browser viewport, so content below the fold is not
+// in the picture. Let the wheel over the viewport scroll the real page instead;
+// the next frame shows the new position. Only wheel deltas are forwarded, never
+// clicks or typing. Coalesce bursts so a fast trackpad cannot flood the socket.
+const WEB_LIVE_SCROLL_MAX = 2000;
+let webLiveWheelDelta = 0;
+let webLiveWheelTimer = null;
+
+function webLiveCanScroll() {
+    const img = document.getElementById('web-live-frame');
+    // Only forward the wheel when a frame is actually on screen. Over the
+    // placeholder/status text there is no page to move, so let the panel scroll.
+    return Boolean(webActivityLive() && webActivityVisible() && webLiveSubscribed
+        && img && img.getAttribute('src')
+        && ws && ws.readyState === WebSocket.OPEN);
+}
+
+function queueWebLiveScroll(deltaY) {
+    if (!webLiveCanScroll()) return false;
+    const delta = Number(deltaY) || 0;
+    if (!delta) return false;
+    webLiveWheelDelta = Math.max(-WEB_LIVE_SCROLL_MAX,
+        Math.min(WEB_LIVE_SCROLL_MAX, webLiveWheelDelta + delta));
+    if (!webLiveWheelTimer) {
+        webLiveWheelTimer = setTimeout(() => {
+            webLiveWheelTimer = null;
+            const amount = Math.max(-WEB_LIVE_SCROLL_MAX,
+                Math.min(WEB_LIVE_SCROLL_MAX, webLiveWheelDelta));
+            webLiveWheelDelta = 0;
+            if (!amount) return;
+            try {
+                ws.send(JSON.stringify({ type: 'web_live_scroll', delta_y: amount }));
+            } catch (_) { /* a reconnect resubscribes */ }
+        }, 50);
+    }
+    return true;
+}
+
 function onWebLiveFrame(evt) {
     if (!webActivityLive() || !evt || !evt.data) return;
     // Drop out-of-order frames from an older page/stream.
@@ -4817,6 +4855,15 @@ if (webActivityCloseBtn) webActivityCloseBtn.addEventListener('click', () => set
 if (webActivityClearBtn) webActivityClearBtn.addEventListener('click', clearWebActivity);
 if (webActivityGraphicalBtn) webActivityGraphicalBtn.addEventListener('click', () => setWebActivityGraphical(!webActivityGraphical()));
 if (webActivityLiveBtn) webActivityLiveBtn.addEventListener('click', () => setWebActivityLive(!webActivityLive()));
+const webLiveViewEl = document.getElementById('web-live-view');
+if (webLiveViewEl) {
+    // Wheel events over the streamed viewport move the real page rather than
+    // the panel. If Live is off or the socket is not ready, leave the event
+    // alone so normal panel scrolling still works.
+    webLiveViewEl.addEventListener('wheel', (evt) => {
+        if (queueWebLiveScroll(evt.deltaY)) evt.preventDefault();
+    }, { passive: false });
+}
 applyWebActivityVisibility();
 applyWebActivityGraphical();
 applyWebActivityLive();

@@ -270,16 +270,23 @@ are saved with their session and restored with the rows; the panel caps how many
 captures it keeps and drops any image too large to store safely.
 
 Toggle **Live** for a true live viewport: a small, streaming picture of the page the agent's
-`browser` tool is currently on, updating several times a second as it navigates and clicks. Unlike
-**Graphical** (which shows only screenshots that were already captured), **Live** streams the
-active tab continuously. It is off by default and opt-in per panel; your choice is remembered in
-`localStorage`. It requires the Chromium engine — Firefox and WebKit show a short "needs Chromium"
-message instead — and the server can disable it globally (`browser.live_view_enabled`). Frames
-stop when the panel is hidden, when you are not looking at the tab, between turns (by default), and
-when the last browser tab closes, so an idle session costs nothing. Treat the viewport like watching
-the browser directly: a page can show tokens, cookies or personal data. Frames are held in memory
-only — unlike the text rows and explicit screenshots, live frames are never written to disk or added
-to session history.
+`browser` tool is currently on, updating about twice a second by default as it navigates and
+clicks. Unlike **Graphical** (which shows only screenshots that were already captured), **Live**
+streams the active tab continuously. It is off by default and opt-in per panel; your choice is
+remembered in `localStorage`. It requires the Chromium engine — Firefox and WebKit show a short
+"needs Chromium" message instead — and the server can disable it globally
+(`browser.live_view_enabled`). Frames stop when the panel is hidden, when you are not looking at
+the tab, between turns (by default), and when the last browser tab closes, so an idle session
+costs nothing.
+
+A live frame is only the browser's own viewport, so a long page is taller than the picture. Scroll
+over the viewport with the mouse wheel to move the real page up or down and see fields below the
+fold; the next frame follows, and scrolling briefly resumes frames between turns so you can keep
+reading. Scrolling only changes the page position — clicks and typing are never sent — and an
+admin can turn it off with `browser.live_view_allow_scroll` for strictly read-only observation.
+Treat the viewport like watching the browser directly: a page can show tokens, cookies or personal
+data. Frames are held in memory only — unlike the text rows and explicit screenshots, live frames
+are never written to disk or added to session history.
 
 The viewport mirrors the `browser` tool's page; it is not a separate tool the agent turns on. If the
 agent retrieves a page with `curl`/`webfetch` or uses the standalone `screenshot` tool, there is no
