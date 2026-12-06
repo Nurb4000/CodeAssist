@@ -4921,9 +4921,12 @@ function initWebActivityResize() {
 
     function onMove(evt) {
         if (!dragging) return;
+        // The handle is the panel's left edge and the panel is pinned to the
+        // right, so dragging it left enlarges the panel and dragging it right
+        // shrinks it: the width changes by the *opposite* of the mouse delta.
         lastWidth = Math.min(
             WA_PANEL_MAX,
-            Math.max(WA_PANEL_MIN, startWidth + (clientX(evt) - startX)),
+            Math.max(WA_PANEL_MIN, startWidth - (clientX(evt) - startX)),
         );
         panel.style.width = lastWidth + 'px';
         document.documentElement.style.setProperty('--wa-panel-width', lastWidth + 'px');

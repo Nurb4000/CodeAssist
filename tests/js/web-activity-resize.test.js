@@ -1,9 +1,11 @@
 'use strict';
-// Web Activity panel resize: the left grab bar lets the user widen/narrow the
-// panel, the width is persisted across reloads, and the chat column reflows
-// against it via --wa-panel-width. jsdom does not compute layout (offsetWidth is
-// always 0), so these assert on the inline style.width and the custom property
-// that drive the real rendering, plus localStorage persistence and clamping.
+// Web Activity panel resize: the left-edge grab bar resizes the panel. Because
+// the panel is pinned to the right, dragging the handle LEFT enlarges it and
+// dragging it RIGHT shrinks it -- the width moves opposite to the mouse. The
+// width is persisted in localStorage and reflows the chat column via
+// --wa-panel-width. jsdom does not compute layout (offsetWidth is 0), so these
+// stub offsetWidth to a realistic value and assert on the applied inline width,
+// the custom property, clamping, and persistence.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -18,13 +20,19 @@ const rootProp = (env) =>
 // The default the panel expects: min(460px, 90vw), matching the CSS fallback.
 const expectedDefault = (env) => Math.min(460, Math.round(env.window.innerWidth * 0.9));
 
-// Simulate a drag: mousedown on the handle, one move to clientX, then release.
-// jsdom's offsetWidth is 0, so startWidth=0 and the resulting width equals the
-// move's clientX (the delta from the down point, which this pins at 0).
-function dragTo(env, clientX) {
+// Give the panel a realistic rendered width so resize math mirrors a real
+// browser (jsdom's offsetWidth is always 0).
+function stubWidth(env, px) {
+  Object.defineProperty(panel(env), 'offsetWidth', { value: px, configurable: true });
+}
+
+// Drag the handle by deltaX px (positive = mouse moves right). The down point is
+// the handle's left edge; jsdom geometry is all zeros, so startX=0 and the move
+// lands at clientX == deltaX.
+function dragBy(env, deltaX) {
   const win = env.window;
   handle(env).dispatchEvent(new win.MouseEvent('mousedown', { clientX: 0, bubbles: true }));
-  win.dispatchEvent(new win.MouseEvent('mousemove', { clientX, bubbles: true }));
+  win.dispatchEvent(new win.MouseEvent('mousemove', { clientX: deltaX, bubbles: true }));
   win.dispatchEvent(new win.MouseEvent('mouseup', { bubbles: true }));
 }
 
@@ -36,24 +44,28 @@ test('the panel starts at the default width and sets the reflow variable', async
   assert.strictEqual(rootProp(env), `${def}px`, '--wa-panel-width tracks it');
 });
 
-test('dragging the handle resizes the panel and the reflow variable together', async () => {
+test('dragging LEFT enlarges the panel', async () => {
   const env = await boot();
-  dragTo(env, 640);
-  assert.strictEqual(panel(env).style.width, '640px');
-  assert.strictEqual(rootProp(env), '640px');
+  stubWidth(env, 460);
+  dragBy(env, -150); // mouse moves 150px left -> 460 + 150 = 610
+  assert.strictEqual(panel(env).style.width, '610px', 'left drag grows the panel');
+  assert.strictEqual(rootProp(env), '610px');
 });
 
-test('the width is clamped to the configured minimum', async () => {
+test('dragging RIGHT shrinks the panel and clamps at the minimum', async () => {
   const env = await boot();
-  dragTo(env, -1000);
-  assert.strictEqual(panel(env).style.width, '320px', 'cannot shrink below the min');
+  stubWidth(env, 460);
+  dragBy(env, 150); // mouse moves 150px right -> 460 - 150 = 310 -> clamp 320
+  assert.strictEqual(panel(env).style.width, '320px', 'right drag shrinks to the min');
+  assert.strictEqual(rootProp(env), '320px');
 });
 
 test('a resized width is persisted and restored on reload', async () => {
   const env = await boot();
-  dragTo(env, 520);
-  assert.strictEqual(env.window.localStorage.getItem(WIDTH_KEY), '520', 'written to storage');
+  stubWidth(env, 460);
+  dragBy(env, -160); // 460 + 160 = 620
+  assert.strictEqual(env.window.localStorage.getItem(WIDTH_KEY), '620', 'written to storage');
 
-  const env2 = await boot({ preload: (w) => w.localStorage.setItem(WIDTH_KEY, '520') });
-  assert.strictEqual(panel(env2).style.width, '520px', 'restored from storage on reload');
+  const env2 = await boot({ preload: (w) => w.localStorage.setItem(WIDTH_KEY, '620') });
+  assert.strictEqual(panel(env2).style.width, '620px', 'restored from storage on reload');
 });
