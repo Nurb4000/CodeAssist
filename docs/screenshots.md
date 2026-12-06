@@ -2,7 +2,10 @@
 
 A few views of CodeAssist in action. Return to the [README](../README.md).
 
-<img width="1554" height="937" alt="image" src="https://github.com/user-attachments/assets/bdd56027-0736-4471-a82f-a75661e2a7a5" />
+The main chat screen with session history
+<img width="1330" height="827" alt="image" src="https://github.com/user-attachments/assets/7515a2ff-f2a0-4168-8ff6-f6dc27ed2b3a" />
+Main chat screen switched to web activity
+<img width="1599" height="839" alt="image" src="https://github.com/user-attachments/assets/103f72d2-39ed-43fb-8e98-a290544f298a" />
 
 <img width="844" height="624" alt="image" src="https://github.com/user-attachments/assets/699085b7-b580-4fbc-b34a-c157a8134ab7" />
 
