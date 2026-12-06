@@ -1614,9 +1614,16 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     # Acknowledge first: starting the screencast may immediately
                     # follow with a more precise status (streaming/unsupported),
                     # which must not be overwritten by a late optimistic reply.
+                    # The honest default is "waiting": subscribing does not open a
+                    # page. If the agent later drives the browser tool, the tool
+                    # upgrades this to "streaming" when its screencast starts.
                     await websocket.send_json({
                         "type": "web_live_status",
-                        "status": "streaming",
+                        "status": "waiting",
+                        "reason": (
+                            "Live view is on. Waiting for the browser tool to open "
+                            "a page."
+                        ),
                     })
                     if browser_tool is not None and hasattr(browser_tool, "set_live_options"):
                         try:

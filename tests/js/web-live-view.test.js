@@ -153,6 +153,25 @@ test('a live frame renders and a status frame explains unsupported engines', asy
   assert.ok(placeholder(env).textContent.includes('Chromium'));
 });
 
+test('a waiting status explains that the browser tool has not opened a page', async () => {
+  const env = await boot();
+  await turnLiveOn(env);
+
+  // Live is on but nothing has streamed yet: the viewport should say it is
+  // waiting rather than look stalled or claim to be streaming.
+  assert.strictEqual(placeholder(env).hidden, false);
+  assert.ok(placeholder(env).textContent.includes('browser tool'));
+
+  env.feed({ type: 'web_live_status', status: 'waiting', reason: 'Live view is on.' });
+  assert.strictEqual(placeholder(env).hidden, false);
+  assert.ok(placeholder(env).textContent.includes('Live view is on.'));
+  assert.strictEqual(img(env).style.display, 'none');
+
+  // A real frame then replaces the waiting message.
+  feedFrame(env);
+  assert.strictEqual(placeholder(env).hidden, true);
+});
+
 test('older out-of-order frames are ignored', async () => {
   const env = await boot();
   await turnLiveOn(env);

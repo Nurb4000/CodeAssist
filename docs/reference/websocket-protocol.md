@@ -94,8 +94,9 @@ it at runtime, in which case the subscribe reply is `status: "disabled"`.
 // The stream is per session, so the last socket to turn it off (or disconnect)
 // stops it. Options are clamped server-side and are optional: omit them to use
 // the configured defaults. Frames arrive as `web_live_frame`; the reply is
-// `web_live_status`. Requires the Chromium engine; other engines reply status
-// "unsupported".
+// `web_live_status`. Subscribing replies "waiting" until the browser tool opens
+// a page, then "streaming". Requires the Chromium engine; other engines reply
+// status "unsupported".
 {"type": "web_live_subscribe", "enabled": true}
 {"type": "web_live_subscribe", "enabled": true, "fps": 2, "quality": 50, "max_width": 960, "max_height": 600}
 
@@ -241,10 +242,12 @@ start a new turn after Stop.
 {"type": "web_live_frame", "page_id": "p1", "url": "http://localhost:5173/",
  "ts": 1733450000123, "data": "data:image/jpeg;base64,..."}
 
-// Live view status. "streaming" acknowledges a subscribe; "stopped" a
-// successful unsubscribe; "disabled" the admin kill switch; "unsupported" a
-// non-Chromium engine (snapshot fallback is not implemented). `reason` is a
-// human-readable detail where available.
+// Live view status. "waiting" acknowledges a subscribe before the browser tool
+// has a page open (or after it closed); "streaming" means a screencast is
+// running; "stopped" a successful unsubscribe; "disabled" the admin kill
+// switch; "unsupported" a non-Chromium engine (snapshot fallback is not
+// implemented). `reason` is a human-readable detail where available.
+{"type": "web_live_status", "status": "waiting", "reason": "Live view is on. Waiting for the browser tool to open a page."}
 {"type": "web_live_status", "status": "streaming"}
 {"type": "web_live_status", "status": "unsupported", "reason": "..."}
 ```
