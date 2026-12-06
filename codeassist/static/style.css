@@ -2239,6 +2239,19 @@ body.is-working .mode-dot {
 #app.web-activity-open #input-area {
     margin: 0;
 }
+/* The plan bubble centers across the full width via margin: 0 auto, so when
+   web-view only shrinks its max-width it still centers over the panel's space
+   and overlaps it (plan center != transcript center). Fill the left column like
+   #messages does, then cap and center the .plan-container content at the same
+   800px as the messages so the plan lines up with the transcript. */
+#app.web-activity-open #plan-display {
+    margin: 0;
+    width: 100%;
+}
+#app.web-activity-open #plan-display .plan-container {
+    max-width: 800px;
+    margin: 0 auto;
+}
 
 .web-activity-header {
     display: flex;
