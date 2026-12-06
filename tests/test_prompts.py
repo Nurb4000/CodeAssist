@@ -11,11 +11,13 @@ def test_base_prompt_teaches_explicit_todo_status_updates():
 def test_base_prompt_routes_live_view_through_browser_tool():
     """The Live viewport only mirrors the browser tool's page.
 
-    Steer live/preview requests to ``browser`` (and keep the tab open), and make
-    clear that the standalone ``screenshot`` tool runs its own browser session.
+    Steer page review/evaluation to ``browser`` (not text-only ``webfetch``) and
+    keep the tab open, and make clear that the standalone ``screenshot`` tool
+    runs its own browser session.
     """
     assert "Web Activity **Live** viewport streams whatever page the `browser` tool" in BASE_PROMPT
-    assert "instead of switching to curl or a screenshot" in BASE_PROMPT
+    assert "review, evaluate, inspect, check, or preview a webpage" in BASE_PROMPT
+    assert "reaching for `webfetch` or `screenshot` leaves it blank" in BASE_PROMPT
     assert "does not feed the Live view" in BASE_PROMPT
     assert "Do not use shell `curl`/`wget`" in BASE_PROMPT
 

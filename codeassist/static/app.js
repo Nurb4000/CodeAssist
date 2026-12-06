@@ -1431,6 +1431,16 @@ function applyWebActivityLive() {
         }
         const meta = document.getElementById('web-live-meta');
         if (meta) meta.textContent = '';
+    } else {
+        // Live is on but nothing has streamed yet (a reload, or the agent has not
+        // opened the browser tool). Say so instead of leaving the previous
+        // "off" text in place, which reads as if the stream failed.
+        const img = document.getElementById('web-live-frame');
+        const placeholder = document.getElementById('web-live-placeholder');
+        if (placeholder && (!img || !img.getAttribute('src'))) {
+            placeholder.hidden = false;
+            placeholder.textContent = 'Waiting for the browser tool to open a page…';
+        }
     }
 }
 
@@ -1529,6 +1539,17 @@ function onWebLiveStatus(evt) {
             } else {
                 placeholder.textContent = 'Live view stopped.';
             }
+        }
+    } else if (status === 'waiting' || status === 'idle') {
+        // Subscribed, but no browser page is streaming yet. This is not a
+        // failure: the agent may drive the page in a later turn.
+        if (img) { img.removeAttribute('src'); img.style.display = 'none'; }
+        if (meta) meta.textContent = '';
+        if (view && webActivityLive()) view.hidden = false;
+        if (placeholder) {
+            placeholder.hidden = false;
+            placeholder.textContent = evt.reason
+                || 'Waiting for the browser tool to open a page…';
         }
     } else if (status === 'unsupported') {
         // Keep the subscription flag: the server is still subscribed and the

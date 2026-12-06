@@ -277,7 +277,8 @@ remembered in `localStorage`. It requires the Chromium engine — Firefox and We
 "needs Chromium" message instead — and the server can disable it globally
 (`browser.live_view_enabled`). Frames stop when the panel is hidden, when you are not looking at
 the tab, between turns (by default), and when the last browser tab closes, so an idle session
-costs nothing.
+costs nothing. When Live is on but no page is open, the viewport says it is waiting for the
+`browser` tool rather than looking stalled — turning Live on does not open a page by itself.
 
 A live frame is only the browser's own viewport, so a long page is taller than the picture. Scroll
 over the viewport with the mouse wheel to move the real page up or down and see fields below the
@@ -290,11 +291,13 @@ are never written to disk or added to session history.
 
 The viewport mirrors the `browser` tool's page; it is not a separate tool the agent turns on. If the
 agent retrieves a page with `curl`/`webfetch` or uses the standalone `screenshot` tool, there is no
-live page to stream (the screenshot tool runs its own browser). To watch an agent work in real time,
-ask it to use `browser` and keep the tab open, for example: *"Open the site with the browser tool
-(not curl or screenshot), click through the flow, and leave the tab open — I'm watching the Live
-view."* By default frames pause between turns; set `live_view_only_during_turn = false` under
-`[browser]` if you want the last page to keep streaming while you read the response.
+live page to stream (the screenshot tool runs its own browser). Prompts that ask the agent to
+review, evaluate, inspect, check, or preview a webpage route through `browser` for this reason.
+To watch an agent work in real time, ask it to use `browser` and keep the tab open, for example:
+*"Open the site with the browser tool (not curl or screenshot), click through the flow, and leave
+the tab open — I'm watching the Live view."* By default frames pause between turns; set
+`live_view_only_during_turn = false` under `[browser]` if you want the last page to keep streaming
+while you read the response.
 
 ## Context checkpoints and resuming
 

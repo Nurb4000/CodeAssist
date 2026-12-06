@@ -29,7 +29,10 @@ def test_subscribe_starts_and_stops_live_view(live_client):
     with live_client.websocket_connect(f"/ws/{sid}") as ws:
         ws.send_json({"type": "web_live_subscribe", "enabled": True, "fps": 2})
         status = _read_until(ws, "web_live_status")
-        assert status["status"] == "streaming"
+        # No browser page exists yet, so the honest reply is "waiting" (with a
+        # reason), not an optimistic "streaming".
+        assert status["status"] == "waiting"
+        assert "browser tool" in status["reason"].lower()
         assert live_view.is_subscribed(sid)
 
         ws.send_json({"type": "web_live_subscribe", "enabled": False})
@@ -53,7 +56,7 @@ def test_subscribe_clamps_client_options(live_client):
             "max_height": 5,
         })
         status = _read_until(ws, "web_live_status")
-        assert status["status"] == "streaming"
+        assert status["status"] == "waiting"
         opts = live_view.get_options(sid)
         assert opts is not None
         assert opts.fps == live_view.MAX_FPS
@@ -118,6 +121,33 @@ def test_disconnect_only_releases_when_last_subscriber_leaves(live_client):
         _read_until(first, "web_live_status")
 
     assert not live_view.is_subscribed(sid)
+
+
+def test_subscribe_waiting_upgrades_to_streaming_when_a_page_streams(live_client, monkeypatch):
+    """The optimistic "waiting" reply must not clobber a later "streaming".
+
+    The server sends "waiting" first, then the browser tool emits "streaming"
+    once its screencast starts. Ordering matters: a late ack must not overwrite
+    the precise status.
+    """
+    sid = f"live-{uuid.uuid4()}"
+    tool = server.tools.get("browser")
+
+    async def fake_set_live_options(session_id, options):
+        await live_view.emit_status(
+            session_id, "streaming", engine="chromium", url="https://example.com"
+        )
+
+    monkeypatch.setattr(tool, "set_live_options", fake_set_live_options)
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "web_live_subscribe", "enabled": True})
+        first = _read_until(ws, "web_live_status")
+        assert first["status"] == "waiting"
+        second = _read_until(ws, "web_live_status")
+        assert second["status"] == "streaming"
+        assert second["url"] == "https://example.com"
+        ws.send_json({"type": "web_live_subscribe", "enabled": False})
+        _read_until(ws, "web_live_status")
 
 
 def test_scroll_forwards_to_the_active_browser_page(live_client, monkeypatch):
