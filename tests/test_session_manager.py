@@ -45,6 +45,25 @@ class TestSessionManager:
         assert "messages" in export_data
         assert len(export_data["messages"]) == 2
         assert export_data["session_id"] == session.id
+        assert export_data["name"] == "Export Test"
+
+    @pytest.mark.asyncio
+    async def test_export_uses_current_session_name(self):
+        """The exported filename base is the session name, not the first message.
+
+        Session titles can be renamed or generated after the first message, so
+        an export must follow the session's current name.
+        """
+        await init_db()
+        session = await Session.create(name="Original title")
+        await session.add_message("user", "a first message with another subject")
+
+        export_data = await SessionManager.export_session(session.id)
+        assert export_data["name"] == "Original title"
+
+        await session.rename("Renamed title")
+        export_data = await SessionManager.export_session(session.id)
+        assert export_data["name"] == "Renamed title"
 
     @pytest.mark.asyncio
     async def test_export_with_redaction(self):
@@ -83,6 +102,7 @@ class TestSessionManager:
         assert isinstance(result, Path)
         assert result.parent == workspace / "runtime" / "exports"
         assert result.is_file()
+        assert result.name.startswith("Bundle_Test_")
 
     @pytest.mark.asyncio
     async def test_import_session(self):
