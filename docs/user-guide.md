@@ -197,10 +197,12 @@ choose what happens when you send a follow-up:
   to redirect or refine the *current* task (“stop exploring and just patch the failing test”).
 
 The server acknowledges these with a small progress note (`Follow-up queued for the next turn...`
-or `Follow-up accepted, steering at the next step...`). Older servers treat a steer as a normal
-queued follow-up, so the control is always available. If you request a session switch while a queued
-message is waiting, the switch is deferred until the follow-up turns drain so the message is not
-delivered to the wrong session.
+or `Follow-up accepted, steering at the next step...`). A queued message also keeps a **Queued**
+badge beside its bubble until its turn actually starts; if Stop discards the queue, or the message is
+rejected, the badge changes to **Not sent** so it is clear that it must be resent. Older servers treat
+a steer as a normal queued follow-up, so the control is always available. If you request a session
+switch while a queued message is waiting, the switch is deferred until the follow-up turns drain so
+the message is not delivered to the wrong session.
 
 ### Deferred controls during a turn
 

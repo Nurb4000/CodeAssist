@@ -1053,18 +1053,20 @@ def test_user_message_queued_not_rejected_while_turn_running(live_client, monkey
         assert second_ran, f"queued message never ran; saw {seen_prompts}"
 
 
-def test_ws_protocol_v3_declares_delivery_modes(live_client):
-    """v3 clients get an explicit capability frame before any turn starts, and
-    an unknown delivery mode is rejected instead of silently changing semantics.
+def test_ws_protocol_declares_delivery_and_queue_frames(live_client):
+    """The capability frame advertises the current protocol and delivery modes,
+    and an unknown delivery mode is rejected instead of silently changing
+    semantics.
     """
     import uuid
 
-    sid = f"protocol-v2-{uuid.uuid4()}"
+    sid = f"protocol-v4-{uuid.uuid4()}"
     with live_client.websocket_connect(f"/ws/{sid}") as ws:
         frame = _receive_json(ws)
         assert frame.get("type") == "protocol", frame
-        assert frame.get("version") == 3, frame
+        assert frame.get("version") == 4, frame
         assert frame.get("delivery") == ["queue", "steer"], frame
+        assert "followup_status" in frame.get("features", []), frame
 
         ws.send_json({
             "type": "user_message",
@@ -1078,6 +1080,138 @@ def test_ws_protocol_v3_declares_delivery_modes(live_client):
                 error = data
                 break
         assert error and "Unknown delivery" in error["message"], error
+
+
+def test_queued_followup_is_correlated_and_starts(live_client, monkeypatch):
+    """A queued follow-up is acknowledged immediately and, when it finally runs,
+    announced with a `turn_started` frame carrying the same client id.
+
+    The UI needs both edges to badge the bubble while it waits and to re-arm
+    Stop when the queued turn actually streams (the old UI only saw `done` from
+    the previous turn and dropped to idle).
+    """
+    import asyncio
+    import uuid
+
+    import codeassist.llm as llm_mod
+    from codeassist.llm import Finish, TextDelta, Usage
+
+    async def _stream(self, messages, tools=None):
+        prompt = ""
+        for m in reversed(messages):
+            if m.get("role") == "user" and isinstance(m.get("content"), str):
+                prompt = m["content"]
+                break
+        yield TextDelta(f"turn:{prompt}")
+        if prompt == "first":
+            await asyncio.sleep(0.8)  # keep turn 1 running while "second" queues
+        yield Finish("stop", usage=Usage(prompt_tokens=1, completion_tokens=1))
+
+    monkeypatch.setattr(llm_mod.LLMClient, "stream", _stream)
+
+    sid = f"queued-correlated-{uuid.uuid4()}"
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({
+            "type": "user_message",
+            "content": "first",
+            "client_id": "c-first",
+        })
+        frames = []
+        for _ in range(50):
+            data = _receive_json(ws)
+            frames.append(data)
+            if data.get("type") == "text_delta" and data.get("content") == "turn:first":
+                break
+        assert any(
+            f.get("type") == "turn_started" and f.get("client_id") == "c-first"
+            for f in frames
+        ), f"direct turn was not announced; saw {[f.get('type') for f in frames]}"
+
+        ws.send_json({
+            "type": "user_message",
+            "content": "second",
+            "client_id": "c-second",
+        })
+        ack = None
+        second_started = None
+        for _ in range(100):
+            data = _receive_json(ws)
+            frames.append(data)
+            if data.get("type") == "message_queued":
+                ack = data
+            if data.get("type") == "turn_started" and data.get("client_id") == "c-second":
+                second_started = data
+                break
+
+        assert ack and ack.get("client_id") == "c-second", (
+            f"no message_queued ack for the follow-up; saw {[f.get('type') for f in frames]}"
+        )
+        assert second_started and second_started.get("source") == "queue", (
+            f"queued turn was never announced; saw {[f.get('type') for f in frames]}"
+        )
+        assert frames.index(ack) < frames.index(second_started), (
+            "the queue ack must precede the queued turn starting"
+        )
+
+
+def test_stop_drops_queued_followups_and_reports_them(live_client, monkeypatch):
+    """Stop abandons queued follow-ups: they must not run silently later, and the
+    client must be told which bubbles were dropped so it can mark them unsent.
+    """
+    import asyncio
+    import uuid
+
+    import codeassist.llm as llm_mod
+    from codeassist.llm import Finish, TextDelta, Usage
+
+    async def _stream(self, messages, tools=None):
+        prompt = ""
+        for m in reversed(messages):
+            if m.get("role") == "user" and isinstance(m.get("content"), str):
+                prompt = m["content"]
+                break
+        yield TextDelta(f"turn:{prompt}")
+        if prompt == "first":
+            await asyncio.sleep(30)
+        yield Finish("stop", usage=Usage(prompt_tokens=1, completion_tokens=1))
+
+    monkeypatch.setattr(llm_mod.LLMClient, "stream", _stream)
+
+    sid = f"stop-drops-queue-{uuid.uuid4()}"
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "user_message", "content": "first", "client_id": "c1"})
+        for _ in range(50):
+            data = _receive_json(ws)
+            if data.get("type") == "text_delta" and data.get("content") == "turn:first":
+                break
+
+        ws.send_json({"type": "user_message", "content": "second", "client_id": "c2"})
+        acked = False
+        for _ in range(50):
+            data = _receive_json(ws)
+            if data.get("type") == "message_queued" and data.get("client_id") == "c2":
+                acked = True
+                break
+        assert acked, "the follow-up was never acknowledged"
+
+        ws.send_json({"type": "cancel"})
+        dropped = None
+        started_c2 = False
+        idle = False
+        for _ in range(80):
+            data = _receive_json(ws)
+            if data.get("type") == "queue_dropped":
+                dropped = data
+            if data.get("type") == "turn_started" and data.get("client_id") == "c2":
+                started_c2 = True
+            if data.get("type") == "turn_idle":
+                idle = True
+                break
+
+    assert dropped is not None, "client was never told its queued message was dropped"
+    assert dropped.get("client_ids") == ["c2"], dropped
+    assert not started_c2, "a queued follow-up ran after Stop"
+    assert idle, "no idle boundary after the dropped queue"
 
 
 def test_turn_idle_is_emitted_after_the_final_turn(live_client, monkeypatch):

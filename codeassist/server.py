@@ -805,7 +805,12 @@ MAX_QUEUED_MESSAGES = 100
 # `delivery: "queue" | "steer"` on user_message and the `steer_queued` /
 # `steered` acknowledgement frames. Missing `delivery` still means "queue".
 # v3 adds the `turn_idle` frame emitted after turn_state is cleared.
-WS_PROTOCOL_VERSION = 3
+# v4 adds client-correlated follow-up frames: `client_id` on user_message,
+# `message_queued` when a follow-up is accepted, `turn_started` when a turn
+# (direct or dequeued) actually begins, and `queue_dropped` when queued turns
+# are discarded. This lets the UI badge a queued bubble and keep Stop visible
+# while its turn runs instead of guessing from stream order.
+WS_PROTOCOL_VERSION = 4
 VALID_DELIVERY = ("queue", "steer")
 ALLOWED_IMAGE_MIME = ("image/png", "image/jpeg", "image/webp", "image/gif")
 
@@ -1308,6 +1313,9 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     # User messages that arrive while a turn is running are queued here and run
     # in order once the current turn finishes, instead of being rejected with
     # "Agent is busy" (which silently dropped them -- see §2 FRAGILE item).
+    # Each entry is ``(content, images, files, audio, client_id)``; the client_id
+    # is the browser-generated correlation id echoed back in `message_queued`
+    # and `turn_started` so the UI can badge the exact bubble.
     pending: asyncio.Queue = asyncio.Queue(maxsize=MAX_QUEUED_MESSAGES)
     # True while a turn is running OR a queued turn is mid-start (past the
     # synchronous claim, before run_agent_task's finally clears it). agent_task
@@ -1315,6 +1323,52 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     # prevents two turns from launching at once across the receive loop and the
     # done-callback path.
     slot_busy = False
+    # Set as soon as the socket goes away. A queued turn must never be started
+    # for a client that can no longer receive its stream: it would persist the
+    # prompt, then die on the first send and leave an unanswered message in the
+    # transcript (the "queued message was ignored, resend it" report).
+    closed = False
+
+    def _drain_pending() -> list[str]:
+        """Discard every queued turn, returning client ids for the UI."""
+        dropped: list[str] = []
+        while True:
+            try:
+                item = pending.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            client_id = item[4] if len(item) > 4 else None
+            if client_id:
+                dropped.append(client_id)
+        return dropped
+
+    def _notify_queue_dropped(client_ids, reason: str):
+        """Tell the client which queued follow-ups will not run.
+
+        Also emits the authoritative idle boundary when nothing else is running,
+        so deferred UI controls are not stranded by a queue that vanished.
+        """
+        if closed:
+            return
+
+        async def _send():
+            if client_ids:
+                try:
+                    await websocket.send_json({
+                        "type": "queue_dropped",
+                        "client_ids": list(client_ids),
+                        "reason": reason,
+                    })
+                except Exception:  # noqa: BLE001 - socket already gone
+                    return
+            if slot_busy or not pending.empty():
+                return
+            try:
+                await websocket.send_json({"type": "turn_idle"})
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        asyncio.create_task(_send())
 
     def _on_turn_done(turn_task):
         """Start the next queued turn once this one finishes.
@@ -1322,28 +1376,32 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         Registered as an ``asyncio.Task`` done-callback so it fires regardless of
         how the turn ended, without coupling turn progression to the receive
         loop (which sits blocked on ``receive_json`` between messages). If the
-        turn was cancelled -- Stop, or the client disconnecting -- the queued
-        follow-ups are dropped rather than continuing an abandoned session.
+        turn was cancelled (Stop) or the client disconnected, the queued
+        follow-ups are dropped rather than continuing an abandoned session; a
+        connected client gets a `queue_dropped` frame so its bubbles clear.
         """
         if pending.empty():
             return
-        if turn_task.cancelled():
-            while not pending.empty():
-                pending.get_nowait()
+        if closed or getattr(turn_task, "ca_cancelled", False):
+            _notify_queue_dropped(_drain_pending(), "cancelled")
             return
 
         async def _start_next():
             nonlocal agent_task, agent, current_agent_name, slot_busy
+            if closed:
+                _drain_pending()
+                return
             # Claim the slot synchronously (no await between this check and the
             # set) so a message arriving in the receive loop during the awaits
             # below cannot also start a turn -- that would run two at once.
             if slot_busy:
                 return
             try:
-                # The receive loop enqueues (content, images, files, audio);
-                # unpacking only three used to crash this callback, leaving the
-                # queued turn unstarted (and clients waiting forever).
-                content, images, files, audio = pending.get_nowait()
+                # The receive loop enqueues
+                # (content, images, files, audio, client_id); unpacking only
+                # three used to crash this callback, leaving the queued turn
+                # unstarted (and clients waiting forever).
+                content, images, files, audio, client_id = pending.get_nowait()
             except asyncio.QueueEmpty:
                 return
             slot_busy = True
@@ -1359,7 +1417,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     current_agent_name = active_name
                     agent = build_agent(active_name)
                 agent_task = asyncio.create_task(
-                    run_agent_task(agent, content, attachments),
+                    run_agent_task(
+                        agent, content, attachments,
+                        client_id=client_id, source="queue",
+                    ),
                 )
                 agent_task.add_done_callback(_on_turn_done)
                 started = True
@@ -1367,6 +1428,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 log.exception("Failed to start queued turn")
             if not started:
                 slot_busy = False
+                # Don't leave the client badge spinning forever: report this
+                # one and anything behind it as dropped.
+                dropped = ([client_id] if client_id else []) + _drain_pending()
+                _notify_queue_dropped(dropped, "start_failed")
 
         asyncio.create_task(_start_next())
 
@@ -1376,7 +1441,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         "type": "protocol",
         "version": WS_PROTOCOL_VERSION,
         "delivery": list(VALID_DELIVERY),
-        "features": ["web_live_view"],
+        "features": ["web_live_view", "followup_status"],
     })
 
     # Tell the client which agent is active for this session (agent switcher).
@@ -1388,7 +1453,13 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             "agent": _agent_info,
         })
 
-    async def run_agent_task(runner, message: str, attachments: list | None = None):
+    async def run_agent_task(
+        runner,
+        message: str,
+        attachments: list | None = None,
+        client_id: str | None = None,
+        source: str = "direct",
+    ):
         """Relay one turn. `runner` is passed explicitly rather than closed over
         so a turn always uses the agent that was current when it was queued."""
         nonlocal agent_task, slot_busy
@@ -1402,6 +1473,15 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             # cancel/error, so a crashed turn never leaves the session stuck.
             start_turn(session_id)
             live_view.set_turn_active(session_id, True)
+            # Tell the UI this specific prompt is now the live turn. A queued
+            # follow-up was only badged until here; the client uses this frame to
+            # re-arm Stop and route the stream to the right bubble. Sent for
+            # direct turns too so both paths share one source of truth.
+            await websocket.send_json({
+                "type": "turn_started",
+                "client_id": client_id,
+                "source": source,
+            })
             async for event in runner.run(message, attachments or None):
                 if event.type == "done":
                     ended = True
@@ -1433,6 +1513,11 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             # out; we only report it. Swallowing the cancellation ends the task
             # normally, which is what "the run stopped" means here.
             cancelled = True
+            # The done-callback cannot see a swallowed CancelledError via
+            # task.cancelled(), so leave an explicit marker for _on_turn_done.
+            current = asyncio.current_task()
+            if current is not None:
+                current.ca_cancelled = True
             if not ended:
                 try:
                     await websocket.send_json({"type": "cancelled"})
@@ -1454,6 +1539,14 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         finally:
             agent_task = None
             slot_busy = False
+            # Stop also works cooperatively: the loop can notice the flag and
+            # end before the task is cancelled, in which case the except block
+            # above never runs. Record it for _on_turn_done either way so queued
+            # follow-ups are not started for a run the user aborted.
+            if cancelled or runner.cancel_event.is_set():
+                current = asyncio.current_task()
+                if current is not None:
+                    current.ca_cancelled = True
             # A steer sent after the model's last step has no loop boundary to
             # land at. Keep it as a normal queued follow-up rather than losing it.
             # On cancellation the queue is deliberately dropped by _on_turn_done.
@@ -1515,16 +1608,24 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         finally:
             compact_task = None
 
-    async def _prepare_message(data: dict):
+    async def _prepare_message(data: dict, error_scope: str | None = None):
         """Validate and normalise one user_message frame.
 
         Returns ``(content, images, files, audio)`` or None when the frame was
         empty/invalid (an error frame has already been sent). Used by the direct,
         queued and steer paths so all three agree about attachments and limits.
+        ``error_scope`` is "control" for a follow-up sent while a turn is live:
+        a rejected follow-up must not tear down the running turn's UI.
         """
         from codeassist.capabilities import model_audio_capable, model_vision_capable
         from codeassist.skills import expand_slash_command
         from codeassist.transcribe import transcribe_audio
+
+        async def _error(message: str):
+            frame = {"type": "error", "message": message}
+            if error_scope:
+                frame["scope"] = error_scope
+            await websocket.send_json(frame)
 
         content = data.get("content", "")
         # A leading /name args is a real prompt expansion, not chat text.
@@ -1540,22 +1641,16 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         audio, audio_error = _parse_audio_attachments(data.get("audio") or [])
         for error in (img_error, file_error, audio_error):
             if error:
-                await websocket.send_json({"type": "error", "message": error})
+                await _error(error)
                 return None
         if not (content.strip() or images or files or audio):
             return None
         if len(content) > MAX_MESSAGE_LEN:
-            await websocket.send_json({
-                "type": "error",
-                "message": f"Message too long. Maximum is {MAX_MESSAGE_LEN} characters.",
-            })
+            await _error(f"Message too long. Maximum is {MAX_MESSAGE_LEN} characters.")
             return None
 
         if images and not await model_vision_capable(cfg):
-            await websocket.send_json({
-                "type": "error",
-                "message": "This model/server does not support images. You can still attach text files.",
-            })
+            await _error("This model/server does not support images. You can still attach text files.")
             return None
         # Audio is only sent to a native-audio model; otherwise transcribe it and
         # inline the text so the turn still proceeds. Done once here, before a
@@ -1564,13 +1659,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         if audio and not await model_audio_capable(cfg):
             transcript = await transcribe_audio(audio, cfg)
             if transcript is None:
-                await websocket.send_json({
-                    "type": "error",
-                    "message": (
-                        "This model/server does not take audio natively, and "
-                        "transcription is unavailable."
-                    ),
-                })
+                await _error(
+                    "This model/server does not take audio natively, and "
+                    "transcription is unavailable."
+                )
                 return None
             files.append({
                 "name": "_transcribed_audio",
@@ -1686,11 +1778,32 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     await websocket.send_json({
                         "type": "error",
                         "message": f"Unknown delivery '{delivery}'. Use 'queue' or 'steer'.",
+                        "scope": "control",
                     })
                     continue
 
-                prepared = await _prepare_message(data)
+                # Optional browser-generated correlation id. It is echoed back on
+                # the queue/turn frames so the UI can badge the exact bubble and
+                # clear it when the turn actually starts. Older clients omit it.
+                client_id = data.get("client_id")
+                if not isinstance(client_id, str) or not client_id:
+                    client_id = None
+                elif len(client_id) > 128:
+                    client_id = client_id[:128]
+
+                turn_active = bool(
+                    (agent_task and not agent_task.done())
+                    or slot_busy
+                    or not pending.empty()
+                )
+                prepared = await _prepare_message(
+                    data, error_scope="control" if turn_active else None
+                )
                 if prepared is None:
+                    # A rejected follow-up never entered the queue; tell the UI
+                    # to stop showing it as pending on this bubble.
+                    if client_id and turn_active:
+                        _notify_queue_dropped([client_id], "rejected")
                     continue
                 content, images, files, audio = prepared
 
@@ -1703,27 +1816,41 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     await websocket.send_json({
                         "type": "steer_queued",
                         "content": content,
+                        "client_id": client_id,
                     })
                     continue
 
-                if (agent_task and not agent_task.done()) or slot_busy:
-                    # A turn is already running (or a queued one is mid-start):
-                    # run this follow-up in order once it finishes. A steer that
-                    # reaches here had no live turn to inject into, so it degrades
-                    # to an ordinary queued turn instead of being dropped.
+                if (agent_task and not agent_task.done()) or slot_busy or not pending.empty():
+                    # A turn is already running (or a queued one is mid-start,
+                    # or an older follow-up is still waiting): run this one in
+                    # order once those finish. Checking `pending` too keeps FIFO
+                    # when a message arrives in the gap between a turn ending and
+                    # its done-callback starting the next queued turn.
+                    # A steer that reaches here had no live turn to inject into,
+                    # so it degrades to an ordinary queued turn instead of being
+                    # dropped.
                     try:
-                        pending.put_nowait((content, images, files, audio))
+                        pending.put_nowait((content, images, files, audio, client_id))
                     except asyncio.QueueFull:
                         await websocket.send_json({
                             "type": "error",
                             "message": "Too many messages are queued. Please wait for the agent to finish.",
+                            "scope": "control",
                         })
+                        if client_id:
+                            _notify_queue_dropped([client_id], "queue_full")
                     else:
                         if delivery == "steer":
                             await websocket.send_json({
                                 "type": "steer_queued",
                                 "content": content,
+                                "client_id": client_id,
                                 "deferred": True,
+                            })
+                        else:
+                            await websocket.send_json({
+                                "type": "message_queued",
+                                "client_id": client_id,
                             })
                     continue
 
@@ -1737,7 +1864,12 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                 if active_name != current_agent_name:
                     current_agent_name = active_name
                     agent = build_agent(active_name)
-                agent_task = asyncio.create_task(run_agent_task(agent, content, attachments))
+                agent_task = asyncio.create_task(
+                    run_agent_task(
+                        agent, content, attachments,
+                        client_id=client_id, source="direct",
+                    ),
+                )
                 agent_task.add_done_callback(_on_turn_done)
 
             elif data.get("type") == "cancel":
@@ -2003,6 +2135,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
     except WebSocketDisconnect:
         log.info("Client disconnected from session %s", session_id)
+        closed = True
+        _drain_pending()
         unregister_websocket(websocket)
         await _release_live_view(session_id)
         pty_tool = tools.get("pty") if tools else None
@@ -2017,6 +2151,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             log.warning("Failed to generate session summary: %s", e)
     except Exception:
         log.exception("WebSocket error")
+        closed = True
+        _drain_pending()
         unregister_websocket(websocket)
         await _release_live_view(session_id)
         pty_tool = tools.get("pty") if tools else None

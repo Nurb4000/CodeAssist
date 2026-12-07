@@ -837,6 +837,28 @@ body {
 .message-role.assistant { color: var(--accent); }
 .message-role.user { color: var(--green); }
 
+/* Pending badge on a queued user message: the bubble is on screen before its
+   turn runs, so mark it until the server reports that the turn started. */
+.msg-queued-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-secondary);
+    color: var(--yellow);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    vertical-align: middle;
+}
+
+.msg-queued-badge.not-sent {
+    color: var(--red);
+    border-color: rgba(248, 81, 73, 0.4);
+}
+
 .message-content {
     font-size: 14px;
     color: var(--text-primary);
