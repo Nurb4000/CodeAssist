@@ -30,14 +30,18 @@ Immediately after connecting, the server sends a capability frame before any
 turn starts:
 
 ```jsonc
-{"type": "protocol", "version": 3, "delivery": ["queue", "steer"],
- "features": ["web_live_view"]}
+{"type": "protocol", "version": 4, "delivery": ["queue", "steer"],
+ "features": ["web_live_view", "followup_status"]}
 ```
 
 Version 2 adds explicit follow-up delivery (`queue` or `steer`) and the
 `steer_queued` / `steered` acknowledgement frames; clients that omit `delivery`
 are still treated as `queue`, so older clients keep working. Version 3 adds the
-`turn_idle` frame emitted after `turn_state` is cleared.
+`turn_idle` frame emitted after `turn_state` is cleared. Version 4 adds
+client-correlated follow-up frames: an optional `client_id` on `user_message`
+is echoed in `message_queued`, `turn_started` and `queue_dropped`, so a client
+can badge the exact queued bubble, clear it when the turn actually starts, and
+keep its Stop control armed.
 
 `features` is an optional, additive capability hint: a client that does not
 recognise an entry simply ignores it. `web_live_view` means the server accepts
@@ -55,7 +59,9 @@ it at runtime, in which case the subscribe reply is `status: "disabled"`.
 // `delivery` is "steer": inject into a running turn at its next loop boundary,
 // after all tool results for the current step have been persisted. If no turn
 // is running, a steer is simply run as a normal queued turn.
-{"type": "user_message", "content": "...", "delivery": "queue", "images": [...], "files": [...]}
+// `client_id` is optional and opaque: it is echoed on the queue/turn frames so
+// the client can correlate them with the bubble it already rendered.
+{"type": "user_message", "content": "...", "delivery": "queue", "images": [...], "files": [...], "client_id": "m-abc123"}
 
 // Cancel the current agent turn
 {"type": "cancel"}
@@ -174,6 +180,26 @@ it at runtime, in which case the subscribe reply is `status: "disabled"`.
 // A staged steer reached the agent loop boundary and was written to the
 // transcript. The next model request sees it as the newest user message.
 {"type": "steered", "content": "..."}
+
+// A normal queued follow-up was accepted. `client_id` matches the value the
+// client sent (null if it omitted one). The message is not persisted until its
+// turn starts.
+{"type": "message_queued", "client_id": "m-abc123"}
+
+// The turn for this prompt actually began, for both direct sends and queued
+// follow-ups. `source` is "direct" or "queue". Clients use this to clear the
+// pending badge and re-arm Stop; it is the authoritative start-of-turn edge.
+{"type": "turn_started", "client_id": "m-abc123", "source": "queue"}
+
+// Queued follow-ups the server will not run. `client_ids` lists exactly the
+// affected messages; `reason` is "cancelled" (Stop/disconnect), "rejected"
+// (validation failed), "queue_full" or "start_failed". Clients should mark the
+// corresponding bubbles as unsent rather than leaving them waiting forever.
+{"type": "queue_dropped", "client_ids": ["m-abc123"], "reason": "cancelled"}
+
+// No turn is running and no queued follow-up remains. Safe point for deferred
+// UI controls (session/agent switch, compact, revert).
+{"type": "turn_idle"}
 
 // Session workspace changed (emitted after set_workspace).
 {"type": "workspace_changed", "workspace": "/abs/path", "session_id": "..."}

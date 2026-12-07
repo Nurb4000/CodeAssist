@@ -1234,6 +1234,44 @@ function completeTurn() {
     activeTurn = pendingTurns.shift() || null;
 }
 
+// Queued follow-ups are correlated by the browser-generated client_id the
+// server echoes back. The record may already be the active turn (completeTurn
+// promotes it when the previous turn ends) or still be waiting in pendingTurns.
+function findTurnByClientId(clientId) {
+    if (!clientId) return null;
+    if (activeTurn && activeTurn.clientId === clientId) return activeTurn;
+    for (const rec of pendingTurns) {
+        if (rec && rec.clientId === clientId) return rec;
+    }
+    return null;
+}
+
+// A queued prompt gets a small badge beside "You" until its turn actually
+// starts. `state` is "queued" (waiting), "not-sent" (server dropped/rejected
+// it), or a falsy value to remove the badge when the turn starts.
+function setQueuedBadge(record, state) {
+    const el = record && record.userEl;
+    if (!el) return;
+    const role = el.querySelector('.message-role');
+    if (!role) return;
+    let badge = role.querySelector('.msg-queued-badge');
+    if (!state) {
+        if (badge) badge.remove();
+        return;
+    }
+    if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'msg-queued-badge';
+        role.appendChild(badge);
+    }
+    const notSent = state === 'not-sent';
+    badge.classList.toggle('not-sent', notSent);
+    badge.textContent = notSent ? 'Not sent' : 'Queued';
+    badge.title = notSent
+        ? 'This message was not delivered to the agent.'
+        : 'Waiting for the current turn to finish.';
+}
+
 function appendUserMessage(text, images = [], messageId = null, reverted = false, turnRecord = null) {
     removeWelcome();
     beginTurnSections();
@@ -3642,12 +3680,56 @@ function connectWS() {
             // v2 adds delivery="steer". The selector is always available; on an
             // older server a steer simply runs as a queued follow-up.
             serverProtocolVersion = Number(data.version) || 0;
+        } else if (data.type === 'message_queued') {
+            // The server accepted the follow-up into its queue. Badge the exact
+            // bubble; turn_started clears it when the turn begins.
+            const rec = findTurnByClientId(data.client_id);
+            if (rec) setQueuedBadge(rec, 'queued');
+            if (progressEl) updateProgress('Follow-up queued for the next turn...');
+        } else if (data.type === 'turn_started') {
+            // A turn (direct or dequeued) is now live. Stop must stay reachable
+            // for queued turns, which used to stream with the idle UI because
+            // the previous turn's `done` had already turned it off.
+            const rec = findTurnByClientId(data.client_id);
+            if (rec) {
+                setQueuedBadge(rec, null);
+                // The server may have started it directly even though the
+                // optimistic queue still held it (a race with the previous
+                // turn's done): make it the active turn and drop the duplicate.
+                const idx = pendingTurns.indexOf(rec);
+                if (idx !== -1) pendingTurns.splice(idx, 1);
+                activeTurn = rec;
+            }
+            runActive = true;
+            setBusy(true);
+            showProgress('Thinking...');
+        } else if (data.type === 'queue_dropped') {
+            // Queued follow-ups the server will not run (Stop, disconnect,
+            // rejection, or a failed start). Clear their pending badges so the
+            // user knows they must be resent, and drop them from the optimistic
+            // queue. The authoritative idle frame follows separately.
+            const dropped = new Set((data.client_ids || []).filter(Boolean));
+            if (dropped.size) {
+                const affected = [activeTurn, ...pendingTurns];
+                for (const rec of affected) {
+                    if (rec && dropped.has(rec.clientId)) setQueuedBadge(rec, 'not-sent');
+                }
+                pendingTurns = pendingTurns.filter((rec) => !dropped.has(rec.clientId));
+                if (activeTurn && dropped.has(activeTurn.clientId)) {
+                    activeTurn = pendingTurns.shift() || null;
+                }
+            }
         } else if (data.type === 'active_agent') {
             if (data.agent) setAgentSelection(data.agent.id || data.agent.name);
         } else if (data.type === 'steer_queued') {
             // The server held the follow-up safely. Update the live progress
             // label instead of appending a status bubble, which would hide the
-            // spinner while the original turn is still running.
+            // spinner while the original turn is still running. A deferred
+            // steer became a normal queued turn, so badge its bubble too.
+            if (data.deferred) {
+                const rec = findTurnByClientId(data.client_id);
+                if (rec) setQueuedBadge(rec, 'queued');
+            }
             if (progressEl) {
                 updateProgress(
                     data.deferred
@@ -3808,10 +3890,16 @@ function connectWS() {
             ensureMainMessage().querySelector('.message-content').innerHTML += `<p style="color:var(--yellow);margin-top:8px;">⚠ ${escapeHtml(data.message)}</p>`;
             applyTurnIds(activeTurn, data);
             refreshRevertState();
+            const hadQueued = pendingTurns.length > 0;
             completeTurn();
             scrollToBottom();
             showContinueButton();
-            setBusy(false);
+            if (hadQueued) {
+                setBusy(true);
+                showProgress('Starting queued message...');
+            } else {
+                setBusy(false);
+            }
         } else if (data.type === 'done') {
             hideProgress();
             // A prose-only reply still lives in the uncommitted pending unit;
@@ -3820,6 +3908,8 @@ function connectWS() {
             endRun();
             applyTurnIds(activeTurn, data);
             refreshRevertState();
+            const stopped = runWasCancelled;
+            const hadQueued = pendingTurns.length > 0;
             completeTurn();
             if (hasFollowUpContent()) showContinueButton();
             // A refused or cancelled turn produced nothing verifiable, so the
@@ -3835,7 +3925,15 @@ function connectWS() {
             runWasRefused = false;
             runWasCancelled = false;
             scrollToBottom();
-            setBusy(false);
+            if (hadQueued && !stopped) {
+                // The server is about to start the queued follow-up. Keep Stop
+                // visible across the hand-over instead of dropping to idle and
+                // then popping back when `turn_started` arrives.
+                setBusy(true);
+                showProgress('Starting queued message...');
+            } else {
+                setBusy(false);
+            }
         } else if (data.type === 'session_title') {
             // The server names the session with the model shortly after the
             // first turn. Update the sidebar in place; no transcript reload.
@@ -3870,6 +3968,13 @@ function connectWS() {
             // Server authority: turn_state has been cleared and no queued
             // follow-up has started yet, so deferred controls are safe now.
             flushPendingControls({ force: true });
+            // Also clear the "starting queued message" hand-over state when a
+            // queue was dropped or no next turn exists. Guard on runActive so a
+            // stale idle from the previous turn cannot hide Stop mid-stream.
+            if (!runActive && pendingTurns.length === 0) {
+                hideProgress();
+                setBusy(false);
+            }
         }
     };
 
@@ -4020,7 +4125,13 @@ function sendMessage(delivery = deliveryMode) {
         return;
     }
 
-    setBusy(true);
+    const clientId = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    // A follow-up the server will hold until the current turn ends. It keeps
+    // its bubble in a separate record, badged "Queued", and must not re-arm the
+    // busy state optimistically: `turn_started` does that when it actually runs.
+    const queueFollowUp = (runActive || isStreaming) && chosenDelivery !== 'steer';
+
+    if (!queueFollowUp) setBusy(true);
     inputEl.value = '';
     inputEl.style.height = 'auto';
 
@@ -4031,25 +4142,34 @@ function sendMessage(delivery = deliveryMode) {
     // bubble in a separate record so it does not absorb the current turn's ids.
     // A steer is persisted mid-turn and therefore belongs to the active record.
     let turnRecord;
-    if (runActive && chosenDelivery !== 'steer') {
+    if (queueFollowUp) {
         turnRecord = newTurnRecord();
         pendingTurns.push(turnRecord);
     } else {
         if (!activeTurn) activeTurn = newTurnRecord();
         turnRecord = activeTurn;
     }
-    appendUserMessage(
+    turnRecord.clientId = clientId;
+    turnRecord.userEl = appendUserMessage(
         text,
         [...files.map(f => ({ attachment_type: 'text', file_name: f.name })), ...images],
         null, false, turnRecord,
     );
+    if (queueFollowUp) setQueuedBadge(turnRecord, 'queued');
     clearPendingImages();
     hideContinueButton();
     // A new turn: show finished steps as they close, and let endRun() decide
     // whether to collapse them again.
     workBlockUserToggled = false;
-    runActive = true;
-    showProgress('Thinking...');
+    if (queueFollowUp) {
+        // Do not restart the spinner or clear Stop: the current turn is still
+        // running. Just say where the new prompt went.
+        if (progressEl) updateProgress('Follow-up queued for the next turn...');
+        else showProgress('Follow-up queued for the next turn...');
+    } else {
+        runActive = true;
+        showProgress('Thinking...');
+    }
     ws.send(JSON.stringify({
         type: 'user_message',
         content: text,
@@ -4057,6 +4177,7 @@ function sendMessage(delivery = deliveryMode) {
         files,
         audio,
         delivery: chosenDelivery,
+        client_id: clientId,
     }));
 }
 
