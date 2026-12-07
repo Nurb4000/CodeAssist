@@ -65,11 +65,12 @@ class SessionManager:
         session = Session(session_id)
         messages = await session.get_messages()
         summary = await SessionManager.get_session_summary(session_id)
+        session_name = await session.get_name() or "Untitled"
 
         export_data = {
             "version": 2,
             "session_id": session_id,
-            "name": ((summary or {}).get("first_message") or "Untitled")[:80],
+            "name": session_name,
             "exported_at": datetime.now(UTC).isoformat(),
             "summary": summary or {},
             "messages": messages,
@@ -81,7 +82,7 @@ class SessionManager:
         if as_bundle:
             export_dir = SessionManager._resolve_workspace(workspace) / "runtime" / "exports"
             export_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = re.sub(r'[^\w\-]', '_', ((summary or {}).get("first_message") or "session")[:40])
+            safe_name = re.sub(r'[^\w\-]', '_', session_name)
             filename = f"{safe_name}_{session_id[:8]}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.json"
             filepath = export_dir / filename
             filepath.write_text(json.dumps(export_data, indent=2, ensure_ascii=False), encoding="utf-8")

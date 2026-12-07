@@ -1360,6 +1360,13 @@ class Session:
             await db.commit()
         return cls(session_id)
 
+    async def get_name(self) -> str | None:
+        """Current display name for this session, if it has been stored."""
+        async with get_db() as db:
+            cursor = await db.execute("SELECT name FROM sessions WHERE id = ?", (self.id,))
+            row = await cursor.fetchone()
+            return str(row[0]) if row and row[0] else None
+
     async def get_agent_name(self) -> str | None:
         """Agent selected for this session (persisted), if any."""
         async with get_db() as db:
