@@ -4,10 +4,11 @@ import io
 import json
 import logging
 import re
-from datetime import UTC, datetime
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+
+from ..timeutil import local_now
 
 log = logging.getLogger(__name__)
 
@@ -523,14 +524,14 @@ async def kb_export(body: dict | None = None):
             "format": "csv",
             "data": output.getvalue(),
             "count": len(entries),
-            "filename": f"codeassist_kb_export_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.csv"
+            "filename": f"codeassist_kb_export_{local_now().strftime('%Y%m%d_%H%M%S')}.csv"
         }
     else:
         return {
             "format": "json",
             "data": json.dumps(entries, indent=2, default=str),
             "count": len(entries),
-            "filename": f"codeassist_kb_export_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.json"
+            "filename": f"codeassist_kb_export_{local_now().strftime('%Y%m%d_%H%M%S')}.json"
         }
 
 

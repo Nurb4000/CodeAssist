@@ -3,11 +3,11 @@ import copy
 import json
 import logging
 import uuid
-from datetime import datetime
 from pathlib import Path
 
 import httpx
 
+from ..timeutil import local_now
 from . import Tool, ToolResult, live_config
 
 log = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ class MusicGenTool(Tool):
                     audio[field_name] = entry
 
             n = max(1, int(batch_size))
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            stamp = local_now().strftime("%Y%m%d_%H%M%S")
             results = []
 
             for i in range(n):
@@ -192,7 +192,7 @@ class MusicGenTool(Tool):
             async with httpx.AsyncClient(timeout=60) as dl:
                 wresp = await dl.get(full)
                 wresp.raise_for_status()
-                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                stamp = local_now().strftime("%Y%m%d_%H%M%S")
                 out = Path(self.workspace) / "music_generations" / stamp / "output.wav"
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(wresp.content)

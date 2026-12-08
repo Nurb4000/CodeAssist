@@ -50,6 +50,24 @@ class TestSession:
         assert len(session.id) > 0
 
     @pytest.mark.asyncio
+    async def test_create_session_uses_local_time_for_default_name(self, monkeypatch):
+        """The placeholder timestamp is user-facing, so it must show local time."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from codeassist import timeutil
+
+        eastern = ZoneInfo("America/New_York")
+        monkeypatch.setattr(timeutil, "local_timezone", lambda: eastern)
+
+        await init_db()
+        session = await Session.create()
+        sessions = await Session.list_all()
+        row = next(s for s in sessions if s["id"] == session.id)
+        created = datetime.fromisoformat(row["created_at"]).astimezone(eastern)
+        assert row["name"] == created.strftime("%Y-%m-%d %H:%M")
+
+    @pytest.mark.asyncio
     async def test_create_session_with_name(self):
         """Test creating a session with a custom name."""
         await init_db()

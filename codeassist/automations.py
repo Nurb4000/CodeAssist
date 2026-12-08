@@ -18,10 +18,11 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, Awaitable, Callable
 
 from .session import Session, get_db
+from .timeutil import local_timezone
 
 log = logging.getLogger(__name__)
 
@@ -138,11 +139,23 @@ def parse_cron(expression: str) -> CronSchedule:
     )
 
 
-def compute_next(kind: str, schedule: str, now: datetime | None = None) -> str | None:
-    """Return the next fire time as ISO text, or None for event-driven jobs."""
+def compute_next(
+    kind: str,
+    schedule: str,
+    now: datetime | None = None,
+    tz: tzinfo | None = None,
+) -> str | None:
+    """Return the next fire time as ISO text, or None for event-driven jobs.
+
+    Cron fields are wall-clock values in the host's local timezone (or ``tz``
+    when supplied), matching what a user expects from a cron expression. The
+    returned ISO string carries that offset, while ``next_run_at`` comparisons
+    remain instant-based and therefore timezone-safe.
+    """
     now = now or datetime.now(UTC)
     if kind == "cron":
-        due = parse_cron(schedule).next_after(now)
+        zone = tz or local_timezone()
+        due = parse_cron(schedule).next_after(now.astimezone(zone))
         return due.isoformat() if due else None
     if kind == "interval":
         try:

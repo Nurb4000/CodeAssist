@@ -17,9 +17,9 @@ import logging
 import shutil
 import socket
 import subprocess
-from datetime import UTC, datetime
 from pathlib import Path
 
+from ..timeutil import local_now
 from . import Tool, ToolResult, live_config
 from .security import validate_path, validate_url
 
@@ -201,7 +201,7 @@ class ScreenshotTool(Tool):
                 return validate_path(output_path, base)
             except Exception as e:  # noqa: BLE001
                 return ToolResult(output=f"Error: {e}", error=True)
-        stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        stamp = local_now().strftime("%Y%m%d_%H%M%S")
         return base / f"screenshot_{stamp}.png"
 
     @staticmethod

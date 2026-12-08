@@ -52,6 +52,12 @@ function row(cellsHtml) {
     return tr;
 }
 
+function localTime(value) {
+    if (!value) return '';
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
+}
+
 function delButton(id, label, onDelete, confirmText) {
     const b = document.createElement('button');
     b.className = 'admin-btn admin-btn-danger';
@@ -401,7 +407,7 @@ async function loadAutomations() {
     if (!tbody) return;
     tbody.innerHTML = '';
     for (const a of data.automations || []) {
-        const next = a.next_run_at ? String(a.next_run_at).slice(0, 19).replace('T', ' ') : '—';
+        const next = a.next_run_at ? localTime(a.next_run_at) : '—';
         const tr = row(
             `<td class="cell-em">${escapeHtml(a.name || '')}</td>` +
             `<td>${escapeHtml(a.kind || '')}</td>` +
@@ -438,7 +444,7 @@ async function loadAutomations() {
             try {
                 const data = await api('GET', `/api/automations/${encodeURIComponent(a.id)}/runs?limit=20`);
                 const lines = (data.runs || []).map((r) =>
-                    `${r.started_at}  ${r.status}${r.error ? '  ' + r.error : ''}` +
+                    `${localTime(r.started_at)}  ${r.status}${r.error ? '  ' + r.error : ''}` +
                     (r.output ? '\n' + r.output : '')
                 );
                 detail.querySelector('pre').textContent = lines.length ? lines.join('\n\n') : 'No runs yet';

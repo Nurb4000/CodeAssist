@@ -31,6 +31,10 @@ test('Runs reveals automation history with escaped output', async () => {
   const runsBtn = Array.from(row.querySelectorAll('button'))
     .find((b) => b.textContent === 'Runs');
   assert.ok(runsBtn, 'Runs action present');
+  assert.strictEqual(
+    row.children[4].textContent,
+    new Date('2026-11-28T03:00:00+00:00').toLocaleString(),
+    'next run is rendered in local time');
 
   runsBtn.dispatchEvent(new env.window.MouseEvent('click', { bubbles: true }));
   await new Promise((resolve) => setTimeout(resolve, 30));
@@ -38,7 +42,9 @@ test('Runs reveals automation history with escaped output', async () => {
   const detail = doc.querySelector('.automation-runs-row');
   assert.ok(detail, 'history row inserted');
   const text = detail.textContent;
-  assert.match(text, /2026-11-27T03:00:00/);
+  assert.ok(
+    text.includes(new Date('2026-11-27T03:00:00+00:00').toLocaleString()),
+    'run start is rendered in local time');
   assert.match(text, /boom <script>alert\(1\)<\/script>/);
   assert.match(text, /partial <b>text<\/b>/);
   assert.strictEqual(detail.querySelector('script'), null, 'run output is escaped');
