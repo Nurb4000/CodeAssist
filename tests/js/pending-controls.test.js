@@ -85,7 +85,8 @@ test('a control-scoped error does not end the live turn', async () => {
 test('turn_idle with queued follow-up turns does not flush controls', async () => {
   const env = await boot({ fixtures: AGENTS });
   startTurn(env, 'first');
-  startTurn(env, 'second'); // optimistic second turn is still in pendingTurns
+  env.document.getElementById('delivery-queue').click();
+  startTurn(env, 'second'); // queued behind the live turn (Queue mode)
 
   env.window.switchAgent('research');
   assert.equal(pendingRows(env).length, 1, 'the action is queued');

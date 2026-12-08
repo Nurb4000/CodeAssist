@@ -107,10 +107,11 @@ let ws = null;
 let wsConnected = false;
 let serverProtocolVersion = 0;
 let isStreaming = false;
-// How a follow-up sent during a running turn should be delivered. Queue is the
-// default (the old behaviour); Steer asks the server to inject it at the next
-// agent loop boundary so the current turn can change direction without waiting.
-let deliveryMode = 'queue';
+// How a follow-up sent during a running turn should be delivered. Steer is the
+// default: it asks the server to inject the message at the next safe agent loop
+// boundary so the current turn can change direction without waiting. Queue (the
+// old behaviour) delivers only after the current turn finishes.
+let deliveryMode = 'steer';
 // Set the moment Stop is pressed, cleared when the run starts or ends. Drives
 // the button's "stopping" state so a click is visibly acknowledged before the
 // server's `cancelled` reply gets back.

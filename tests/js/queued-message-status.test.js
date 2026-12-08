@@ -20,7 +20,8 @@ const stopVisible = (env) => sel(env, 'stop-btn').style.display === 'flex';
 test('a queued follow-up is badged and Stop survives the previous done', async () => {
   const env = await boot();
   startTurn(env, 'first');
-  startTurn(env, 'second'); // queued behind the live turn
+  sel(env, 'delivery-queue').click();
+  startTurn(env, 'second'); // queued behind the live turn (Queue mode)
 
   const followUp = userFrames(env)[1];
   assert.ok(followUp.client_id, 'the message carries a client id');
@@ -55,7 +56,8 @@ test('a queued follow-up is badged and Stop survives the previous done', async (
 test('a dropped queued message is marked Not sent and the UI goes idle', async () => {
   const env = await boot();
   startTurn(env, 'first');
-  startTurn(env, 'second');
+  sel(env, 'delivery-queue').click();
+  startTurn(env, 'second'); // queued behind the live turn (Queue mode)
   const followUp = userFrames(env)[1];
 
   env.feed({ type: 'done' });
