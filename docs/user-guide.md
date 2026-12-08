@@ -190,11 +190,11 @@ per message. Exceeding a limit shows an error and the offending file is not adde
 The input bar stays usable while the agent is working. Two small buttons next to the mode selector
 choose what happens when you send a follow-up:
 
-- **Queue** (default) — the new bubble appears immediately, but the message is delivered only after
-  the current turn finishes. This is the safe choice for an unrelated next task; it never changes
-  what the agent is currently doing.
-- **Steer** — the message is persisted mid-turn and injected at the next safe loop boundary. Use it
-  to redirect or refine the *current* task (“stop exploring and just patch the failing test”).
+- **Steer** (default) — the new bubble appears immediately, and the message is persisted mid-turn and
+  injected at the next safe loop boundary. Use it to redirect or refine the *current* task ("stop
+  exploring and just patch the failing test").
+- **Queue** — the message is delivered only after the current turn finishes. This is the safe choice
+  for an unrelated next task; it never changes what the agent is currently doing.
 
 The server acknowledges these with a small progress note (`Follow-up queued for the next turn...`
 or `Follow-up accepted, steering at the next step...`). A queued message also keeps a **Queued**

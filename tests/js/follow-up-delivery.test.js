@@ -14,7 +14,7 @@ const progress = (env) => {
   return el ? el.textContent : null;
 };
 
-test('follow-ups default to queue, including sends while busy', async () => {
+test('follow-ups default to steer, including sends while busy', async () => {
   const env = await boot();
 
   startTurn(env, 'first');
@@ -28,25 +28,25 @@ test('follow-ups default to queue, including sends while busy', async () => {
 
   assert.deepStrictEqual(
     userFrames(env).map((m) => [m.content, m.delivery]),
-    [['first', 'queue'], ['second', 'queue']],
+    [['first', 'steer'], ['second', 'steer']],
   );
 });
 
-test('steer is an explicit choice and does not change later messages', async () => {
+test('queue is an explicit choice and does not change later messages', async () => {
   const env = await boot();
 
-  startTurn(env, 'first');
-  sel(env, 'delivery-steer').click();
-  assert.equal(sel(env, 'delivery-steer').getAttribute('aria-pressed'), 'true');
-  assert.equal(sel(env, 'delivery-queue').getAttribute('aria-pressed'), 'false');
-
-  startTurn(env, 'change course');
+  startTurn(env, 'first'); // default steer
   sel(env, 'delivery-queue').click();
-  startTurn(env, 'third');
+  assert.equal(sel(env, 'delivery-queue').getAttribute('aria-pressed'), 'true');
+  assert.equal(sel(env, 'delivery-steer').getAttribute('aria-pressed'), 'false');
+
+  startTurn(env, 'change course'); // queued
+  sel(env, 'delivery-steer').click();
+  startTurn(env, 'third'); // steered
 
   assert.deepStrictEqual(
     userFrames(env).map((m) => [m.content, m.delivery]),
-    [['first', 'queue'], ['change course', 'steer'], ['third', 'queue']],
+    [['first', 'steer'], ['change course', 'queue'], ['third', 'steer']],
   );
 });
 
