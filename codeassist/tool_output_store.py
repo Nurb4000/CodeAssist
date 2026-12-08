@@ -11,6 +11,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .timeutil import local_now
+
 log = logging.getLogger(__name__)
 
 
@@ -38,7 +40,7 @@ class ToolOutputStore:
         prefix cannot mix up each other's files. Sanitizing also keeps an untrusted
         session id from introducing path separators.
         """
-        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
+        ts = local_now().strftime("%Y%m%d_%H%M%S_%f")
         safe_tool = tool_name.replace("/", "_").replace("\\", "_")
         safe_session = re.sub(r"[^A-Za-z0-9_-]", "_", session_id)[:64]
         return f"{safe_tool}_{safe_session}_{ts}.txt"

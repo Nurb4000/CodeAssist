@@ -10,6 +10,8 @@ from pathlib import Path
 
 import aiosqlite
 
+from .timeutil import to_local
+
 log = logging.getLogger(__name__)
 
 
@@ -1302,7 +1304,9 @@ class Session:
         sid = str(uuid.uuid4())
         now = datetime.now(UTC)
         now_str = now.isoformat()
-        default_name = name or now.strftime("%Y-%m-%d %H:%M")
+        # Session names are shown in the sidebar, so use local time rather than
+        # the UTC timestamp persisted for ordering.
+        default_name = name or to_local(now).strftime("%Y-%m-%d %H:%M")
         title_source = TITLE_SOURCE_MANUAL if name else TITLE_SOURCE_DEFAULT
         async with get_db() as db:
             await db.execute(
@@ -1351,11 +1355,12 @@ class Session:
         can't race; prevents orphaned message rows referencing an unknown session."""
         now = datetime.now(UTC)
         now_str = now.isoformat()
+        local_name = to_local(now).strftime("%Y-%m-%d %H:%M")
         async with get_db() as db:
             await db.execute(
                 "INSERT OR IGNORE INTO sessions (id, name, title_source, parent_id, fork_point, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (session_id, now.strftime("%Y-%m-%d %H:%M"), TITLE_SOURCE_DEFAULT, None, None, now_str, now_str),
+                (session_id, local_name, TITLE_SOURCE_DEFAULT, None, None, now_str, now_str),
             )
             await db.commit()
         return cls(session_id)

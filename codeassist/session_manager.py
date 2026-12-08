@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .session import Session
+from .timeutil import local_now
 
 if TYPE_CHECKING:  # pragma: no cover
     from .tools import ToolResult
@@ -84,7 +85,7 @@ class SessionManager:
             export_dir = SessionManager._resolve_workspace(workspace) / "runtime" / "exports"
             export_dir.mkdir(parents=True, exist_ok=True)
             safe_name = re.sub(r'[^\w\-]', '_', session_name)
-            filename = f"{safe_name}_{session_id[:8]}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.json"
+            filename = f"{safe_name}_{session_id[:8]}_{local_now().strftime('%Y%m%d_%H%M%S')}.json"
             filepath = export_dir / filename
             filepath.write_text(json.dumps(export_data, indent=2, ensure_ascii=False), encoding="utf-8")
             return filepath

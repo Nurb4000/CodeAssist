@@ -32,12 +32,12 @@ from collections import deque
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from .. import live_view
+from ..timeutil import local_now
 from . import Tool, ToolResult, live_config, tool_error
 from .security import WorkspaceViolationError, validate_path
 
@@ -981,7 +981,7 @@ def _find_system_browser() -> str | None:
 def _timestamp() -> str:
     # Milliseconds avoid two failures/screenshots in the same second overwriting
     # each other (and make failure artifacts easy to correlate with logs).
-    return datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")[:-3]
+    return local_now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
 
 
 # ---------------------------------------------------------------------------

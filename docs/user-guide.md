@@ -517,8 +517,9 @@ the engine then schedules them while the server is running.
 
 Each job has:
 
-- **Kind** — `cron` (5 fields: minute hour day month weekday), `interval` (seconds), or `event`
-  (a name to subscribe to).
+- **Kind** — `cron` (5 fields: minute hour day month weekday, evaluated in the
+  server's local timezone), `interval` (seconds), or `event` (a name to
+  subscribe to).
 - **Action** — `prompt` (send a prompt to an agent, optionally bound to a session) or `shell`
   (run a command with server privileges).
 - **Payload** — the prompt text or shell command. Shell actions are rejected unless

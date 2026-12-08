@@ -812,10 +812,12 @@ class KnowledgeBase:
             filters += " AND ms.role = ?"
             filter_params.append(role)
         if date_from:
-            filters += " AND date(ms.created_at) >= date(?)"
+            # Dates come from the browser's calendar, so compare the UTC row
+            # against the host's local calendar day.
+            filters += " AND date(ms.created_at, 'localtime') >= date(?)"
             filter_params.append(date_from)
         if date_to:
-            filters += " AND date(ms.created_at) <= date(?)"
+            filters += " AND date(ms.created_at, 'localtime') <= date(?)"
             filter_params.append(date_to)
         select = "SELECT m.*, s.name AS session_name" if not session_id else "SELECT m.*"
         join = (
@@ -861,10 +863,10 @@ class KnowledgeBase:
             conditions.append("m.role = ?")
             params.append(role)
         if date_from:
-            conditions.append("date(m.created_at) >= date(?)")
+            conditions.append("date(m.created_at, 'localtime') >= date(?)")
             params.append(date_from)
         if date_to:
-            conditions.append("date(m.created_at) <= date(?)")
+            conditions.append("date(m.created_at, 'localtime') <= date(?)")
             params.append(date_to)
         for term in terms:
             escaped = (

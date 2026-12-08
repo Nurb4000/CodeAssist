@@ -3,6 +3,7 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -45,6 +46,15 @@ def test_cron_expression_parsing_and_next_fire():
 
     # Impossible dates must terminate rather than looping forever.
     assert parse_cron("0 0 30 2 *").next_after(now) is None
+
+
+def test_cron_schedule_uses_host_local_timezone():
+    """Cron fields are wall-clock values, not UTC hours."""
+    eastern = ZoneInfo("America/New_York")
+    now = datetime(2026, 11, 27, 13, 30, tzinfo=UTC)  # 08:30 EST
+    assert compute_next("cron", "0 9 * * *", now, tz=eastern) == (
+        "2026-11-27T09:00:00-05:00"
+    )
 
 
 def test_interval_and_event_schedules():
