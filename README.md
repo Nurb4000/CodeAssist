@@ -110,6 +110,13 @@ processes, WebSocket connections, in-flight turns and worker bindings are not; a
 worker must reconnect after a restart. Full detail and export/import instructions are in
 the [user guide](docs/user-guide.md#restart-and-recovery).
 
+### Session portability
+
+Sessions export and import as JSON. OpenCode V2 exports are accepted directly: run
+`opencode session export <session-id> > session.json` and import that file, keeping user
+text, reasoning, tool calls and results, and attachments. See
+[Import and export sessions](docs/user-guide.md#import-and-export-sessions).
+
 ### Remote test VM (SSH)
 
 `test_runner` uses a configured remote VM by default and falls back locally only when
