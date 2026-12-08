@@ -394,6 +394,11 @@ machines.
 - **Import** — click the **Import** button in the sidebar header. Paste JSON or choose a `.json`
   file, optionally name the imported session, and confirm. Importing **creates a new session** and
   leaves your current chat untouched; a toast confirms success or failure.
+- **Import from OpenCode** — an OpenCode V2 session export is accepted directly. Run
+  `opencode session export <session-id> > session.json` and import that file. Text, reasoning,
+  tool calls and results, and text/image/audio attachments are converted; OpenCode-only control
+  records (model/agent switches, compaction, system and idle markers) are skipped. A
+  `--sanitize` export still imports, but its redacted file bytes are dropped.
 
 ## Admin & Settings page
 

@@ -1,4 +1,5 @@
 """Tests for session manager operations."""
+import base64
 import json
 from pathlib import Path
 
@@ -122,6 +123,168 @@ class TestSessionManager:
         messages = await imported.get_messages()
         assert len(messages) == 1
         assert messages[0]["content"] == "Original message"
+
+    @pytest.mark.asyncio
+    async def test_import_opencode_export(self):
+        """An ``opencode session export`` payload imports through the same path.
+
+        OpenCode uses typed messages with tool results embedded in assistant
+        content parts; CodeAssist expects role-based messages with separate
+        tool-result rows. Control records have no equivalent and are dropped.
+        """
+        await init_db()
+        payload = {
+            "info": {"id": "ses_opencode1", "title": "OpenCode session"},
+            "messages": [
+                {
+                    "type": "user",
+                    "text": "Please inspect the parser",
+                    "files": [
+                        {
+                            "mime": "text/plain",
+                            "name": "notes.txt",
+                            "data": base64.b64encode(b"notes").decode(),
+                        },
+                        {"mime": "image/png", "name": "shot.png", "data": "aGVsbG8="},
+                    ],
+                },
+                {
+                    "type": "assistant",
+                    "content": [
+                        {"type": "reasoning", "text": "Thinking..."},
+                        {"type": "text", "text": "I'll read it."},
+                        {
+                            "type": "tool",
+                            "id": "call_1",
+                            "name": "read",
+                            "state": {
+                                "status": "completed",
+                                "input": {"path": "parser.py"},
+                                "content": [{"type": "text", "text": "print('hi')"}],
+                            },
+                        },
+                    ],
+                },
+                {"type": "idle"},
+            ],
+        }
+
+        imported = await SessionManager.import_session(payload)
+
+        assert await imported.get_name() == "OpenCode session"
+        messages = await imported.get_messages()
+        assert [m["role"] for m in messages] == ["user", "assistant", "tool"]
+
+        assert messages[0]["content"] == "Please inspect the parser"
+        assert [(a["attachment_type"], a["file_name"]) for a in messages[0]["attachments"]] == [
+            ("text", "notes.txt"),
+            ("image", "shot.png"),
+        ]
+        assert messages[0]["attachments"][0]["data"] == "notes"
+        assert messages[0]["attachments"][1]["data"] == "data:image/png;base64,aGVsbG8="
+
+        assert messages[1]["content"] == "I'll read it."
+        assert messages[1]["reasoning_content"] == "Thinking..."
+        assert json.loads(messages[1]["tool_calls"]) == [{
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "read", "arguments": '{"path": "parser.py"}'},
+        }]
+
+        assert messages[2]["tool_call_id"] == "call_1"
+        assert messages[2]["name"] == "read"
+        assert messages[2]["content"] == "print('hi')"
+
+    @pytest.mark.asyncio
+    async def test_import_opencode_export_keeps_text_after_tool(self):
+        """Text after a tool call must become a later assistant row, not be
+        folded in front of the tool result it originally followed."""
+        await init_db()
+        payload = {
+            "info": {"id": "ses_opencode2", "title": "Interleaved"},
+            "messages": [
+                {
+                    "type": "assistant",
+                    "content": [
+                        {"type": "text", "text": "First."},
+                        {
+                            "type": "tool",
+                            "id": "call_a",
+                            "name": "read",
+                            "state": {
+                                "status": "completed",
+                                "input": {"path": "a.py"},
+                                "content": [{"type": "text", "text": "a"}],
+                            },
+                        },
+                        {"type": "text", "text": "After the tool."},
+                        {
+                            "type": "tool",
+                            "id": "call_b",
+                            "name": "read",
+                            "state": {
+                                "status": "completed",
+                                "input": {"path": "b.py"},
+                                "content": [{"type": "text", "text": "b"}],
+                            },
+                        },
+                    ],
+                },
+            ],
+        }
+
+        imported = await SessionManager.import_session(payload)
+        messages = await imported.get_messages()
+
+        assert [m["role"] for m in messages] == ["assistant", "tool", "assistant", "tool"]
+        assert messages[0]["content"] == "First."
+        assert [call["id"] for call in json.loads(messages[0]["tool_calls"])] == ["call_a"]
+        assert messages[1]["tool_call_id"] == "call_a"
+        assert messages[2]["content"] == "After the tool."
+        assert [call["id"] for call in json.loads(messages[2]["tool_calls"])] == ["call_b"]
+        assert messages[3]["tool_call_id"] == "call_b"
+
+    @pytest.mark.asyncio
+    async def test_import_opencode_export_skips_sanitized_files(self):
+        """``session export --sanitize`` blanks file bytes; those attachments
+        must be dropped instead of producing empty or corrupt data."""
+        await init_db()
+        payload = {
+            "info": {"id": "ses_opencode3", "title": "Sanitized"},
+            "messages": [
+                {
+                    "type": "user",
+                    "text": "Redacted",
+                    "files": [
+                        {"mime": "text/plain", "name": "notes.txt", "data": ""},
+                        {"mime": "image/png", "name": "shot.png", "data": ""},
+                    ],
+                },
+            ],
+        }
+
+        imported = await SessionManager.import_session(payload)
+
+        messages = await imported.get_messages()
+        assert messages[0]["content"] == "Redacted"
+        assert messages[0]["attachments"] == []
+
+    @pytest.mark.asyncio
+    async def test_import_opencode_raw_api_envelope(self):
+        """Calling the OpenCode export endpoint directly returns ``{data: ...}``;
+        that envelope should import the same as the CLI's unwrapped output."""
+        await init_db()
+        payload = {
+            "data": {
+                "info": {"id": "ses_opencode4", "title": "Envelope"},
+                "messages": [{"type": "user", "text": "Hi"}],
+            }
+        }
+
+        imported = await SessionManager.import_session(payload)
+
+        assert await imported.get_name() == "Envelope"
+        assert (await imported.get_messages())[0]["content"] == "Hi"
 
     @pytest.mark.asyncio
     async def test_import_session_rejects_message_missing_role(self):

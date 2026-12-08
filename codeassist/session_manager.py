@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import json
 import re
@@ -114,8 +115,206 @@ class SessionManager:
         return data
 
     @staticmethod
+    def _is_opencode_export(data) -> bool:
+        """True for an OpenCode ``session export`` payload.
+
+        OpenCode writes ``{info, messages}`` with typed messages (``user``,
+        ``assistant``, ...), unlike CodeAssist's ``{version, messages}`` shape
+        where every message has a ``role``. The shapes are unambiguous, so the
+        existing import path can accept both.
+        """
+        return (
+            isinstance(data, dict)
+            and isinstance(data.get("info"), dict)
+            and isinstance(data.get("messages"), list)
+        )
+
+    @staticmethod
+    def _opencode_export(data) -> dict | None:
+        """Return the OpenCode transcript, also unwrapping the raw API envelope."""
+        if SessionManager._is_opencode_export(data):
+            return data
+        if isinstance(data, dict) and SessionManager._is_opencode_export(data.get("data")):
+            return data["data"]
+        return None
+
+    @staticmethod
+    def _convert_opencode_export(data: dict) -> tuple[list[dict], str]:
+        """Convert an OpenCode transcript into CodeAssist's role-based messages.
+
+        Control records (idle markers, model/agent switches, compaction and
+        system records) have no CodeAssist equivalent and are dropped. Tool
+        parts become an assistant ``tool_calls`` entry followed by a ``tool``
+        result row, matching the shape CodeAssist's agent loop stores.
+        """
+        info = data.get("info") or {}
+        title = info.get("title")
+        name = title.strip() if isinstance(title, str) and title.strip() else "Imported Session"
+        messages: list[dict] = []
+
+        for message in data.get("messages") or []:
+            if not isinstance(message, dict):
+                continue
+            kind = message.get("type")
+            if kind == "user":
+                messages.append({
+                    "role": "user",
+                    "content": str(message.get("text") or ""),
+                    "attachments": SessionManager._opencode_attachments(message.get("files")),
+                })
+            elif kind == "assistant":
+                messages.extend(SessionManager._convert_opencode_assistant(message))
+
+        return messages, name
+
+    @staticmethod
+    def _convert_opencode_assistant(message: dict) -> list[dict]:
+        """Convert one OpenCode assistant step into ordered CodeAssist messages.
+
+        A step can interleave text and tool calls. CodeAssist stores an
+        assistant row carrying its tool calls followed by the matching tool
+        result rows, so text after a tool needs a fresh assistant row rather
+        than being folded in front of that tool's result.
+        """
+        messages: list[dict] = []
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_calls: list[dict] = []
+        tool_results: list[dict] = []
+
+        def flush() -> None:
+            nonlocal text_parts, reasoning_parts, tool_calls, tool_results
+            if text_parts or reasoning_parts or tool_calls:
+                messages.append({
+                    "role": "assistant",
+                    "content": "\n".join(part for part in text_parts if part).strip() or None,
+                    "reasoning_content": "\n\n".join(part for part in reasoning_parts if part).strip() or None,
+                    "tool_calls": tool_calls or None,
+                })
+            messages.extend(tool_results)
+            text_parts, reasoning_parts, tool_calls, tool_results = [], [], [], []
+
+        for part in message.get("content") or []:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind == "text":
+                if tool_calls:
+                    flush()
+                text_parts.append(str(part.get("text") or ""))
+            elif kind == "reasoning":
+                if tool_calls:
+                    flush()
+                reasoning_parts.append(str(part.get("text") or ""))
+            elif kind == "tool":
+                call, result = SessionManager._convert_opencode_tool(part)
+                if call:
+                    tool_calls.append(call)
+                if result:
+                    tool_results.append(result)
+
+        flush()
+        return messages
+
+    @staticmethod
+    def _convert_opencode_tool(part: dict) -> tuple[dict | None, dict | None]:
+        tool_id = part.get("id")
+        name = part.get("name")
+        if not isinstance(tool_id, str) or not isinstance(name, str):
+            return None, None
+
+        state = part.get("state") if isinstance(part.get("state"), dict) else {}
+        raw_input = state.get("input")
+        arguments = raw_input if isinstance(raw_input, str) else json.dumps(raw_input or {}, ensure_ascii=False)
+        call = {
+            "id": tool_id,
+            "type": "function",
+            "function": {"name": name, "arguments": arguments},
+        }
+
+        text = SessionManager._opencode_tool_text(state.get("content"))
+        status = state.get("status")
+        if status == "error":
+            error = state.get("error")
+            if isinstance(error, dict):
+                error = error.get("message") or json.dumps(error, ensure_ascii=False)
+            if error:
+                text = f"{text}\n\nError: {error}".strip()
+        elif status in {"running", "streaming"}:
+            text = f"{text}\n\nTool call did not finish before export.".strip()
+
+        result = {
+            "role": "tool",
+            "content": text or "(no output)",
+            "tool_call_id": tool_id,
+            "name": name,
+        }
+        return call, result
+
+    @staticmethod
+    def _opencode_tool_text(content) -> str:
+        if not isinstance(content, list):
+            return ""
+        parts: list[str] = []
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "text":
+                parts.append(str(item.get("text") or ""))
+            elif item.get("type") == "file":
+                name = item.get("name") or item.get("uri") or "file"
+                mime = item.get("mime") or "application/octet-stream"
+                parts.append(f"[File: {name} ({mime})]")
+        return "\n".join(part for part in parts if part).strip()
+
+    @staticmethod
+    def _opencode_attachments(files) -> list[dict]:
+        if not isinstance(files, list):
+            return []
+        attachments: list[dict] = []
+        for item in files:
+            if not isinstance(item, dict):
+                continue
+            mime = str(item.get("mime") or "").lower()
+            data = item.get("data")
+            if not isinstance(data, str) or not data:
+                continue
+            name = str(item.get("name") or "attachment")
+            if mime.startswith("image/"):
+                attachments.append({
+                    "attachment_type": "image",
+                    "mime_type": mime,
+                    "file_name": name,
+                    "data": f"data:{mime};base64,{data}",
+                })
+            elif mime.startswith("audio/"):
+                attachments.append({
+                    "attachment_type": "audio",
+                    "mime_type": mime,
+                    "file_name": name,
+                    "data": data,
+                })
+            elif mime.startswith("text/") or mime in {"application/json", "application/xml"}:
+                try:
+                    text = base64.b64decode(data, validate=True).decode("utf-8")
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                attachments.append({
+                    "attachment_type": "text",
+                    "mime_type": mime,
+                    "file_name": name,
+                    "data": text,
+                })
+        return attachments
+
+    @staticmethod
     async def import_session(export_data: dict, name: str | None = None) -> Session:
-        """Import session data from export."""
+        """Import session data from a CodeAssist or OpenCode export."""
+        opencode_export = SessionManager._opencode_export(export_data)
+        if opencode_export is not None:
+            messages, opencode_name = SessionManager._convert_opencode_export(opencode_export)
+            export_data = {"messages": messages}
+            name = name or opencode_name
         new_session = await Session.create(name=name or "Imported Session")
 
         for idx, msg in enumerate(export_data.get("messages", [])):
