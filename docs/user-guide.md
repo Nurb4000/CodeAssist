@@ -28,7 +28,7 @@ defaults, and Docker precedence, see [Configuration](configuration.md).
 14. [Tool Manager](#tool-manager)
 15. [Skills in chat](#skills-in-chat)
 16. [Code Mode (`execute`)](#code-mode-execute)
-17. [Worktrees and persistent PTY (agent tools)](#worktrees-and-persistent-pty-agent-tools)
+17. [Persistent PTY (agent tools)](#persistent-pty-agent-tools)
 18. [Workstation worker daemon (experimental)](#workstation-worker-daemon-experimental)
 19. [Headless CLI and ACP](#headless-cli-and-acp)
 20. [Searching messages](#searching-messages)
@@ -641,11 +641,10 @@ CodeAssist includes a D1 **Code Mode** tool named `execute`. It runs plain JavaS
 - **Observability**: nested tool-call progress events are streamed to the UI and appended to the execute tool card; outputs include an execution summary when tool calls/logs occur.
 - **Limits**: bounded execution timeout, tool-call count, and output size (configurable under `[tools.codemode]`).
 
-## Worktrees and persistent PTY (agent tools)
+## Persistent PTY (agent tools)
 
 These are agent-facing tools available during coding turns (not separate GUI panels):
 
-- **`worktree`** — manage git worktrees for isolated parallel work: `list`, `create` (path + branch/new_branch/base), `remove` (optional force), `prune`. Created worktree paths must be inside the workspace.
 - **`pty`** — persistent pseudo-terminal sessions for interactive/long-running terminal workflows: `create`, `write`, `read`, `list`, `kill`, `resize`. Use `read` to poll output and `write` to send input across tool calls; `kill` cleans up the session.
 
 D4 follow-up behavior:
@@ -658,13 +657,6 @@ D4 follow-up behavior:
   a **Recreate** button that replays the original command and cwd in a new terminal. Environment
   variables are not persisted wholesale; use an explicit command wrapper if a recovered process needs
   specific environment setup.
-- **Worktree-aware sessions**: sessions can be bound to a workspace/worktree path inside the
-  configured workspace. The sidebar selector lists git worktrees and is used when creating a new
-  session; click the **WS** button on an existing session row to bind that session to the currently
-  selected path (or back to **Default workspace**). The server rejects paths outside the configured
-  workspace, persists the choice, and — for the active idle session — sends `set_workspace` over
-  WebSocket so the running agent and workspace-scoped tools use the new path immediately. If the socket
-  is not connected, the choice is saved and applies after reconnect.
 
 The existing `process` tool remains available for simpler background process management.
 

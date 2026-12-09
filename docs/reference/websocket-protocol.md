@@ -85,11 +85,6 @@ it at runtime, in which case the subscribe reply is `status: "disabled"`.
 // e.g. "default" or "research"; persisted per session across reconnects)
 {"type": "switch_agent", "agent_name": "research"}
 
-// Change this session's workspace/worktree while idle. `workspace` must be
-// inside the configured workspace, or null/"" to reset to default workspace.
-// Emits `workspace_changed` on success.
-{"type": "set_workspace", "workspace": "/abs/path/or/null"}
-
 // Approve a dynamically loaded custom tool
 {"type": "approve_tool", "file_path": "..."}
 
@@ -200,9 +195,6 @@ it at runtime, in which case the subscribe reply is `status: "disabled"`.
 // No turn is running and no queued follow-up remains. Safe point for deferred
 // UI controls (session/agent switch, compact, revert).
 {"type": "turn_idle"}
-
-// Session workspace changed (emitted after set_workspace).
-{"type": "workspace_changed", "workspace": "/abs/path", "session_id": "..."}
 
 // Live PTY output from persistent PTY sessions. `event` is "output", "exit",
 // or "killed".

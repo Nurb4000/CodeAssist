@@ -504,7 +504,7 @@ context compaction (text summary keeps a `[N image attachment(s)]` marker).
 
 A vanilla HTML/CSS/JS UI. The chat page (`index.html`) is accompanied by separate
 Tool Manager, Admin/Settings, and Knowledge Base pages linked from the sidebar.
-The chat page uses a collapsible sidebar (sessions, workspace/worktree picker,
+The chat page uses a collapsible sidebar (sessions,
 footer actions) plus a main message area; tool calls and thinking render inline
 as collapsible Work steps rather than in a separate output panel.
 
@@ -529,7 +529,7 @@ selector. See [user guide](../user-guide.md) for the current UI walkthrough.
 | Protocols | MCP, LSP, ACP | MCP client, LSP client, ACP stdio adapter |
 | UI | TUI + Web + Desktop | Web only |
 | Database | SQLite + Drizzle | SQLite + aiosqlite |
-| Tools | 41+ with permissions | Registry-built tool set with trust/approval (default: <!-- COUNT:tools -->37<!-- /COUNT:tools -->); enumerate it via `GET /api/tools/list` |
+| Tools | 41+ with permissions | Registry-built tool set with trust/approval (default: <!-- COUNT:tools -->36<!-- /COUNT:tools -->); enumerate it via `GET /api/tools/list` |
 | Agent types | build, plan, general, custom | Built-in agents plus user-defined agents (see `codeassist/agents.py`) |
 | Git integration | Snapshots, diffs, reverts | Shell-based + git_snapshot tool |
 | Config | JSONC with schema | TOML |
