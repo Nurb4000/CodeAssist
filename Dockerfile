@@ -6,9 +6,6 @@ FROM python:3.13-slim AS base
 # D1 Code Mode `execute` tool (confined Node.js vm runtime). The ssh/scp/sftp,
 # sshpass and rsync group supports handing code tests off to a dedicated VM;
 # nc/ping/dig check reachability and jq parses results from remote test APIs.
-# NOTE: Gforth is intentionally not installed here: Debian trixie (the slim
-# image base) ships pforth but not gforth. Install/build it separately to use
-# the gforth tool inside this image; see codeassist/skills/gforth.md.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         gh \
