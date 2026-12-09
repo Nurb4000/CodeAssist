@@ -6,6 +6,7 @@ FROM python:3.13-slim AS base
 # D1 Code Mode `execute` tool (confined Node.js vm runtime). The ssh/scp/sftp,
 # sshpass and rsync group supports handing code tests off to a dedicated VM;
 # nc/ping/dig check reachability and jq parses results from remote test APIs.
+# tzdata backs IANA TZ names (TZ=Area/City) for local-time rendering.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         gh \
@@ -20,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         iputils-ping \
         dnsutils \
         jq \
+        tzdata \
         libatomic1 \
         nodejs \
     && rm -rf /var/lib/apt/lists/*

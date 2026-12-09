@@ -11,6 +11,13 @@ CONFIG_FILE="/app/config.toml"
 FALLBACK="/app/config.docker.toml"
 DEFAULT_PORT=8090
 
+# Prefer an explicit TZ (from .env/shell via CODEASSIST_TZ); otherwise the
+# mounted host /etc/localtime decides the zone. Never export an empty TZ —
+# POSIX treats that as UTC and would override the mount.
+if [ -n "${CODEASSIST_TZ:-}" ]; then
+    export TZ="$CODEASSIST_TZ"
+fi
+
 # Start from the baked-in Docker default so a valid config always exists.
 if [ -f "$FALLBACK" ]; then
     cp "$FALLBACK" "$CONFIG_FILE"

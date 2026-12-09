@@ -136,6 +136,15 @@ defaults in `docker-compose.yml` (`8090`, `8090`, `.`, `codeassist-data`, and
 `$HOME/.codeassist/auth`), so `.env` is optional; copy `.env.example` to `.env`
 only when you need to override them.
 
+**Timezones (Docker).** The compose file mounts the host's `/etc/localtime`
+read-only, so the container follows your local zone: session names, export
+filenames, the prompt's `Today's date`, and Knowledge Base date filters all match
+your wall clock. Set `TZ` in `.env` (or the shell) to override it, for example
+`TZ=America/New_York`; leave it empty to follow the host. Persisted timestamps
+(`created_at`, `updated_at`, `exported_at`) stay UTC, so ordering and
+cross-machine comparisons are unaffected. On a host without `/etc/localtime`
+(some Windows setups), set `TZ` explicitly.
+
 ## Secrets and safety
 
 - `config.toml`, `config.overrides.toml` and `.env` are gitignored — keep them that way.
