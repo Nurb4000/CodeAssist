@@ -395,6 +395,15 @@ PLAN_HEARTBEAT_NUDGE = (
     "matches reality.]"
 )
 
+# The model can also forget to create a plan at all -- doing a multi-step task
+# with no `todo` call in sight, so the heartbeat (which only fires once a plan
+# has tracked work) never nudges it. After a longer stretch of real work with no
+# `todo` call ever, ask it to build the plan instead of silently carrying the
+# whole task in its head. Higher than the heartbeat threshold on purpose: a large
+# single task legitimately takes many calls and should not be nagged as if it
+# needed a plan.
+PLAN_CREATE_PLAN_TOOL_CALLS = 12
+
 # Injected (as a user turn) when the agent reaches its per-agent step budget.
 # Tools are disabled for this final turn so the model cannot keep going; instead
 # it produces a structured wrap-up — what was accomplished, what remains, and
@@ -976,6 +985,10 @@ class Agent:
         # run in _run() so a new user turn starts with a clean slate.
         self._tools_since_plan_update: int = 0
         self._plan_nudge_pending: bool = False
+        # Number of `todo` calls made this turn. Used to tell "the model never
+        # created a plan" apart from "the model finished its plan": the creation
+        # nudge fires only while this is still zero. Reset per run in _run().
+        self._todo_calls_this_turn: int = 0
         # The assistant placeholder row for the step currently streaming, if it
         # has not yet been finalized. Set when the row is created and cleared
         # once it is persisted or deleted. A turn that unwinds on an exception
@@ -1950,6 +1963,21 @@ class Agent:
             for task in todo_tool.get_tasks(self.session.id)
         )
 
+    def _plan_needs_creation(self) -> bool:
+        """Whether the model should be asked to create a plan.
+
+        The heartbeat only nudges once a plan has tracked work, so a turn that
+        never created a plan at all got no reminder -- exactly where diligence
+        slips. Fire it when the model has done a stretch of real work but has
+        never once called `todo` (and therefore has no plan to manage), which
+        reads as multi-step work that was never planned. Kept distinct from, and
+        higher than, the heartbeat threshold so a large single task is not nagged
+        as if it needed a plan.
+        """
+        if self._todo_calls_this_turn != 0 or self._plan_needs_heartbeat():
+            return False
+        return self._tools_since_plan_update >= PLAN_CREATE_PLAN_TOOL_CALLS
+
     def _record_turn_message(self, kind: str, message_id: str | None) -> None:
         """Remember a persisted row for the current turn's terminal event.
 
@@ -2058,6 +2086,7 @@ class Agent:
         self._defer_nudge_text = False
         self._tools_since_plan_update = 0
         self._plan_nudge_pending = False
+        self._todo_calls_this_turn = 0
         # A nudge belongs to the turn that earned it. Clearing the overlay here
         # is what stops one turn's instruction to "carry on with the task" from
         # becoming the newest thing the model sees when the user has moved on.
@@ -3383,6 +3412,10 @@ class Agent:
                         if not result.error:
                             await self._log_tool_file_snapshot(tc, stream_msg_id)
                         if tc.name == "todo":
+                            # Any `todo` call counts as the model engaging with
+                            # the plan, so a turn that never calls it at all can
+                            # be told to create one.
+                            self._todo_calls_this_turn += 1
                             todo_tool = self.tools.get("todo")
                             if todo_tool and hasattr(todo_tool, "get_tasks"):
                                 # Read this session's plan explicitly. The tool is
@@ -3406,19 +3439,26 @@ class Agent:
                             # task it moved to. After a stretch of real work
                             # with no plan update, ask it to refresh the plan
                             # instead of guessing from tool arguments (one task
-                            # can take 20+ calls and the next only 3).
+                            # can take 20+ calls and the next only 3). Also ask
+                            # it to *create* a plan when it has done a long
+                            # stretch of work without ever calling `todo` -- the
+                            # heartbeat alone cannot, since it only fires once a
+                            # plan already has tracked work.
                             self._tools_since_plan_update += 1
+                            calls = self._tools_since_plan_update
+                            needs_creation = self._plan_needs_creation()
                             if (
-                                self._tools_since_plan_update >= PLAN_HEARTBEAT_TOOL_CALLS
+                                calls >= PLAN_HEARTBEAT_TOOL_CALLS
                                 and not self._plan_nudge_pending
-                                and self._plan_needs_heartbeat()
+                                and (self._plan_needs_heartbeat() or needs_creation)
                             ):
                                 self._plan_nudge_pending = True
                                 self._tools_since_plan_update = 0
                                 log.debug(
-                                    "Queued plan heartbeat after %d tool calls "
-                                    "without a plan update",
-                                    PLAN_HEARTBEAT_TOOL_CALLS,
+                                    "Queued plan %s nudge after %d tool calls "
+                                    "without a todo call",
+                                    "creation" if needs_creation else "heartbeat",
+                                    calls,
                                 )
 
                     if plan_mutated:
