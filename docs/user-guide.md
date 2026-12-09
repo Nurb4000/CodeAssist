@@ -595,7 +595,7 @@ Skills are reusable, guided workflows invoked from chat:
 - **By mention** — just describe what you want in plain language (for example "review this code" or
   "help me debug this"); the agent matches it to a skill when appropriate.
 
-Built-in coding skills and non-coding examples (such as `music` and `imagegen`) ship with
+Built-in coding skills and non-coding examples (such as `music`, `imagegen`, and `gforth`) ship with
 CodeAssist. The authoritative built-in skill inventory lives in `codeassist/skills/`; workspace
 skills in `runtime/skills/` can shadow or extend them.
 

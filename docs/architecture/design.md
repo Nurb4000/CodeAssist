@@ -93,7 +93,7 @@ CodeAssist/
 ├── tools/                    # Tool implementations
 │   ├── __init__.py           # ToolRegistry, Tool base class, ToolResult
 │   ├── read.py, write.py, edit.py, shell.py, glob.py, grep.py
-│   ├── webfetch.py, todo.py, git.py, fossil.py, database.py
+│   ├── webfetch.py, todo.py, git.py, fossil.py, gforth.py, database.py
 │   ├── directory.py, apply_patch.py, documentation.py, http.py
 │   ├── process.py, advanced.py (web search)
 │   ├── security.py           # SSRF protection, path validation
@@ -107,7 +107,7 @@ CodeAssist/
 │   ├── test_routes.py, test_skills.py, test_trust_registry.py
 │   ├── test_dynamic_tools.py
 │   └── test_tools/           # Tool-specific tests
-│       ├── test_git.py, test_fossil.py, test_apply_patch.py
+│       ├── test_git.py, test_fossil.py, test_gforth.py, test_apply_patch.py
 │       ├── test_database.py, test_directory.py, test_documentation.py
 │       ├── test_tool_manager.py, test_http.py, test_process.py
 ├── Dockerfile
@@ -529,7 +529,7 @@ selector. See [user guide](../user-guide.md) for the current UI walkthrough.
 | Protocols | MCP, LSP, ACP | MCP client, LSP client, ACP stdio adapter |
 | UI | TUI + Web + Desktop | Web only |
 | Database | SQLite + Drizzle | SQLite + aiosqlite |
-| Tools | 41+ with permissions | Registry-built tool set with trust/approval (default: <!-- COUNT:tools -->36<!-- /COUNT:tools -->); enumerate it via `GET /api/tools/list` |
+| Tools | 41+ with permissions | Registry-built tool set with trust/approval (default: <!-- COUNT:tools -->37<!-- /COUNT:tools -->); enumerate it via `GET /api/tools/list` |
 | Agent types | build, plan, general, custom | Built-in agents plus user-defined agents (see `codeassist/agents.py`) |
 | Git integration | Snapshots, diffs, reverts | Shell-based + git_snapshot tool |
 | Config | JSONC with schema | TOML |
@@ -538,7 +538,7 @@ selector. See [user guide](../user-guide.md) for the current UI walkthrough.
 | Parallel tools | Sequential | Parallel via asyncio.gather() |
 | SSRF protection | N/A (local only) | Full DNS validation, internal TLD blocking |
 | Custom tools | N/A | User-written Python files auto-discovered |
-| Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` (shipped: <!-- COUNT:skills -->18<!-- /COUNT:skills -->) and configured workspace directories |
+| Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` (shipped: <!-- COUNT:skills -->19<!-- /COUNT:skills -->) and configured workspace directories |
 | Plugins | N/A | Python modules with hooks |
 | Cost tracking | N/A | Real-time token budget enforcement |
 | Workers | N/A | Experimental read-only workstation daemon (implemented) |

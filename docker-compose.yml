@@ -1,24 +1,25 @@
-# Compose variables are read from the sibling .env file (see .env.example).
-# Everything here is namespaced so CodeAssist stays isolated from other
-# projects/containers: own network, own named data volume, fixed port mapping.
+# Compose variables are read from the sibling .env file (see .env.example) when
+# present; otherwise the defaults below keep `docker compose up -d` working out
+# of the box. Everything here is namespaced so CodeAssist stays isolated from
+# other projects/containers: own network, own named data volume, fixed mapping.
 services:
   codeassist:
     build: .
-    container_name: ${CONTAINER_NAME}
+    container_name: ${CONTAINER_NAME:-codeassist}
     # Host:container port mapping. Keep HOST_PORT == SERVER_PORT so the
     # healthcheck below targets the port uvicorn actually binds to.
     ports:
-      - "${HOST_PORT}:${SERVER_PORT}"
+      - "${HOST_PORT:-8090}:${SERVER_PORT:-8090}"
     volumes:
       # Project root as the workspace (shipped skills/tools resolve under
       # <workspace>/codeassist/... and runtime/ content is written here).
-      - ${WORKSPACE}:/workspace
+      - ${WORKSPACE:-.}:/workspace
       # Persist the SQLite DB + session history across container recreation.
       # Config itself is NOT host-mounted on purpose: it comes from the baked-in
       # config.docker.toml default, env vars (WORKSPACE/SERVER_PORT), and UI
       # settings persisted in the DB. This avoids Docker's bind-mount trap of
       # creating an empty ./config.toml directory when the file is absent.
-      - ${DATA_VOLUME}:/app/data
+      - codeassist-data:/app/data
       # GitHub CLI / git auth config lives on the host, never in the image.
       # Defaults to $HOME/.codeassist/auth (USERPROFILE on Windows) and survives
       # container recreations and image rebuilds. No credentials are baked in.
@@ -32,7 +33,7 @@ services:
       # ephemeral /root so `gh auth login` persists across container recreation.
       - GH_CONFIG_DIR=/auth/gh
       - GIT_CONFIG_GLOBAL=/auth/gitconfig
-      - SERVER_PORT=${SERVER_PORT}
+      - SERVER_PORT=${SERVER_PORT:-8090}
       # Remote test VM (SSH). Empty values are ignored by Config.load(), so a
       # TOML endpoint stays authoritative unless a variable is actually set.
       - CODEASSIST_REMOTE_TEST_VM_ENABLED=${REMOTE_TEST_VM_ENABLED:-}
@@ -57,7 +58,7 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:${SERVER_PORT}/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:${SERVER_PORT:-8090}/health"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -68,7 +69,7 @@ services:
 # Named volume keeps session history even if the container is removed.
 volumes:
   codeassist-data:
-    name: ${DATA_VOLUME}
+    name: ${DATA_VOLUME:-codeassist-data}
 
 # Dedicated bridge network isolates CodeAssist from other containers/projects.
 networks:
