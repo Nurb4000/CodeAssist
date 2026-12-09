@@ -582,9 +582,13 @@ inspect and govern what the agent may do:
 | **Security Scan** | Scan custom tools for dangerous patterns (network access, subprocess calls, file writes, …) |
 | **Usage Stats** | Tool usage statistics |
 
-Custom tools are Python files in `runtime/custom_tools/` and are scanned for risky behavior
-before you trust them. Review and trust tools before allowing unrestricted execution. For the
-built-in tool catalog, see [Configuration](configuration.md) and [Features](features.md).
+Custom tools are Python files in `runtime/custom_tools/`, use a top-level `TOOLS` dict plus a
+module-level `execute()`, and are scanned for risky behavior before you trust them. They are
+user-local extensions; the shipped tools in `codeassist/tools/` are different — those subclass
+`Tool` and return `ToolResult`. Use a custom tool for local automation and a shipped tool for
+functionality that belongs in every install. Review and trust tools before allowing unrestricted
+execution. For the built-in tool catalog, see [Configuration](configuration.md) and
+[Features](features.md), and see the `extension-authoring` skill for the full authoring checklist.
 
 ## Skills in chat
 
@@ -619,6 +623,12 @@ Skills are discovered automatically on startup. The `name` must match `[a-zA-Z0-
 the filename. `description` must be a single line; if it contains a `"`, `\`, or a newline, quote
 the value and escape those characters (`\"`, `\\`, `\n`) the way the API and the `create_skill`
 tool write them. Custom and auto-created skills appear in the Admin page under **Skills**.
+
+The packaged `extension-authoring` skill (`/authoring`) covers this end to end: skill format and
+verification, the shipped-tool `Tool` subclass pattern, the runtime custom-tool `TOOLS` dict
+format, and a review checklist. Use it whenever you add or revise an extension. Technical claims
+in a skill must be verified by running them in the target environment — version numbers and
+"X is broken" statements do not transfer between machines.
 
 ## Code Mode (`execute`)
 

@@ -538,7 +538,7 @@ selector. See [user guide](../user-guide.md) for the current UI walkthrough.
 | Parallel tools | Sequential | Parallel via asyncio.gather() |
 | SSRF protection | N/A (local only) | Full DNS validation, internal TLD blocking |
 | Custom tools | N/A | User-written Python files auto-discovered |
-| Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` (shipped: <!-- COUNT:skills -->19<!-- /COUNT:skills -->) and configured workspace directories |
+| Skills | N/A | Markdown instruction files discovered from `codeassist/skills/` (shipped: <!-- COUNT:skills -->20<!-- /COUNT:skills -->) and configured workspace directories |
 | Plugins | N/A | Python modules with hooks |
 | Cost tracking | N/A | Real-time token budget enforcement |
 | Workers | N/A | Experimental read-only workstation daemon (implemented) |

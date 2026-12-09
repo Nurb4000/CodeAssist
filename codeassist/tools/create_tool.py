@@ -16,9 +16,10 @@ log = logging.getLogger(__name__)
 class CreateTool(Tool):
     name = "create_tool"
     description = (
-        "Create a custom Python tool for repetitive tasks. "
-        "Tools are Python modules with a TOOLS dict export. "
-        "The tool is saved to runtime/custom_tools/ and becomes available after reload."
+        "Create a runtime custom tool for user-local repetitive tasks. "
+        "Custom tools live in runtime/custom_tools/ and export a TOOLS dict; this is "
+        "the trust-gated extension format, not the shipped Tool-subclass format in "
+        "codeassist/tools/. The tool is available after reload and trust approval."
     )
     parameters = {  # noqa: RUF012
         "type": "object",

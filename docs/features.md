@@ -27,7 +27,7 @@ The default registry exposes <!-- COUNT:tools -->37<!-- /COUNT:tools --> tools; 
 
 ## Extensibility
 
-- Markdown **skills** with slash commands: <!-- COUNT:skills -->19<!-- /COUNT:skills --> shipped, plus workspace skills in `runtime/skills/` that can shadow them.
+- Markdown **skills** with slash commands: <!-- COUNT:skills -->20<!-- /COUNT:skills --> shipped, plus workspace skills in `runtime/skills/` that can shadow them.
 - Custom Python tools in `runtime/custom_tools/` with a trust/approval flow; `create_skill` / `create_tool` can generate them, and auto-creation is opt-in.
 - **Code Mode** (`execute`) composes tool calls in a confined JavaScript runtime; MCP, LSP, plugins and `AGENTS.md` instructions are optional integrations.
 
