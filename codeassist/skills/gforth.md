@@ -195,6 +195,11 @@ Before declaring a snippet working:
 
 ## Install (if Gforth is missing)
 
+The `gforth` tool runs wherever CodeAssist runs, so install Gforth on that host
+or on the test VM you use for verification. The Docker image in this repo
+intentionally does **not** bundle Gforth; do not rely on a stock container
+having it.
+
 Some distro releases package Gforth (for example Debian 12/bookworm):
 
 ```bash
@@ -202,9 +207,9 @@ sudo apt-get update && sudo apt-get install -y gforth
 gforth --version
 ```
 
-Others do not: Debian 13/trixie (the base of `python:3.13-slim`) ships only
-`pforth`. In that case build Gforth from source into a persistent location such
-as `/usr/local` (never a temporary directory):
+Others do not: Debian 13/trixie ships only `pforth`. In that case build Gforth
+from source into a persistent location such as `/usr/local` (never a temporary
+directory):
 
 ```bash
 sudo apt-get update && sudo apt-get install -y \
@@ -222,6 +227,6 @@ sudo make install
 hash -r && gforth --version
 ```
 
-The Docker image in this repo uses the trixie base and therefore does **not**
-include Gforth by default; run the `gforth` tool on a host install, or build it
-inside a derived image as above.
+In a Docker deployment, either run CodeAssist on the host with Gforth installed
+or supply Gforth yourself in a custom image; the stock image will not include
+it.
