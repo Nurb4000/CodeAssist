@@ -144,7 +144,7 @@ Manager, see the [user guide](docs/user-guide.md).
 
 ## What CodeAssist offers
 
-- **Coding agent**: read/write/edit files, shell, `glob`/`grep`, git/fossil, worktrees, PTY sessions
+- **Coding agent**: read/write/edit files, shell, `glob`/`grep`, git/fossil, Forth via `gforth`, worktrees, PTY sessions
 - **Chat workflow**: streaming, confirmations, queue/steer, per-message Diff and Revert, message search
 - **Context**: compaction, persisted checkpoints, session budget rollover, restart recovery
 - **Knowledge Base**: session summaries, full-text and semantic search, analytics, PII review

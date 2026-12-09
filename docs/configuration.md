@@ -131,7 +131,10 @@ reserved addresses stay blocked, and specific hosts can still be forced on/off v
 container port and overrides `[server].port` in the entrypoint; keep them equal so
 the healthcheck targets the listening port. `WORKSPACE` is the host directory
 mounted at `/workspace`, `DATA_VOLUME` names the persistent data volume, and
-`AUTH_DIR` is the host auth directory mounted at `/auth`. See `.env.example`.
+`AUTH_DIR` is the host auth directory mounted at `/auth`. All of these have
+defaults in `docker-compose.yml` (`8090`, `8090`, `.`, `codeassist-data`, and
+`$HOME/.codeassist/auth`), so `.env` is optional; copy `.env.example` to `.env`
+only when you need to override them.
 
 ## Secrets and safety
 

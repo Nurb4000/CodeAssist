@@ -263,6 +263,7 @@ def create_registry(workspace: Path, tool_config=None, mcp_client=None, skill_re
     from .documentation import DocumentationTool
     from .edit import EditTool
     from .fossil import FossilTool
+    from .gforth import GforthTool
     from .git import GitTool
     from .git_snapshot import GitSnapshotTool
     from .glob import GlobTool
@@ -308,6 +309,11 @@ def create_registry(workspace: Path, tool_config=None, mcp_client=None, skill_re
     fossil_tool = FossilTool()
     fossil_tool.workspace = workspace
     registry.register(fossil_tool)
+
+    # Register Gforth tool (run/debug Forth code)
+    gforth_tool = GforthTool()
+    gforth_tool.workspace = workspace
+    registry.register(gforth_tool)
 
     # Register Apply Patch tool (with LSP client for diagnostics feedback)
     apply_patch_tool = ApplyPatchTool(lsp_client=lsp_client)
