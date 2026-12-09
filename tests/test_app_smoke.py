@@ -1832,6 +1832,113 @@ def test_ws_turn_asks_model_to_sync_when_plan_has_no_pending_items(live_client, 
     assert len(nudge_steps) == 1, f"heartbeat was repeated: {nudge_steps}"
 
 
+def test_ws_turn_asks_model_to_create_a_plan_when_none_exists(live_client, monkeypatch):
+    """A long tool stretch with zero `todo` calls must not slip by unplanned.
+
+    The heartbeat only fires once a plan has tracked work, so a turn that never
+    created a plan at all got no reminder. After a longer stretch (fewer than the
+    creation threshold is left un-nudged -- see the next test) without any `todo`
+    call, ask the model to build the plan instead of carrying it silently.
+    """
+    import uuid
+
+    import codeassist.agent as agent_mod
+    import codeassist.llm as llm_mod
+    from codeassist import server as server_mod
+    from codeassist.llm import Finish, TextDelta, ToolCall, Usage
+
+    sid = f"plan-create-{uuid.uuid4()}"
+
+    calls = {"n": 0}
+    seen_messages = []
+
+    async def _stream(self, *args, **kwargs):
+        messages = args[0] if args else kwargs.get("messages", [])
+        seen_messages.append(messages)
+        calls["n"] += 1
+        if calls["n"] <= agent_mod.PLAN_CREATE_PLAN_TOOL_CALLS:
+            # Distinct arguments so the repeated-call loop detector stays quiet.
+            yield ToolCall(
+                id=f"g{calls['n']}",
+                name="glob",
+                arguments={"pattern": f"step-{calls['n']}-*"},
+            )
+        else:
+            yield TextDelta("Done.")
+        yield Finish("stop", usage=Usage(prompt_tokens=1, completion_tokens=1))
+
+    monkeypatch.setattr(llm_mod.LLMClient, "stream", _stream)
+
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "user_message", "content": "work through several steps"})
+        for _ in range(150):
+            data = ws.receive_json()
+            if data.get("type") == "done":
+                break
+
+    nudge_steps = [
+        i for i, messages in enumerate(seen_messages)
+        if any(
+            m.get("role") == "user" and "Plan check" in (m.get("content") or "")
+            for m in messages
+        )
+    ]
+    assert nudge_steps, "no plan-creation nudge was sent to the model"
+    assert len(nudge_steps) == 1, f"creation nudge was repeated: {nudge_steps}"
+
+
+def test_ws_turn_does_not_nudge_a_large_single_task(live_client, monkeypatch):
+    """Fewer than the creation threshold of tool calls must not be nagged.
+
+    A large single task legitimately takes many calls without a plan, so the
+    creation nudge sits above the heartbeat threshold. Below it, no plan nudge at
+    all should fire -- the model is not being told to build a plan it never
+    needed.
+    """
+    import uuid
+
+    import codeassist.agent as agent_mod
+    import codeassist.llm as llm_mod
+    from codeassist.llm import Finish, TextDelta, ToolCall, Usage
+
+    sid = f"plan-single-{uuid.uuid4()}"
+
+    calls = {"n": 0}
+    seen_messages = []
+
+    async def _stream(self, *args, **kwargs):
+        messages = args[0] if args else kwargs.get("messages", [])
+        seen_messages.append(messages)
+        calls["n"] += 1
+        if calls["n"] < agent_mod.PLAN_CREATE_PLAN_TOOL_CALLS:
+            yield ToolCall(
+                id=f"g{calls['n']}",
+                name="glob",
+                arguments={"pattern": f"step-{calls['n']}-*"},
+            )
+        else:
+            yield TextDelta("Done.")
+        yield Finish("stop", usage=Usage(prompt_tokens=1, completion_tokens=1))
+
+    monkeypatch.setattr(llm_mod.LLMClient, "stream", _stream)
+
+    with live_client.websocket_connect(f"/ws/{sid}") as ws:
+        ws.send_json({"type": "user_message", "content": "refactor this function"})
+        for _ in range(150):
+            data = ws.receive_json()
+            if data.get("type") == "done":
+                break
+
+    nudge_steps = [
+        i for i, messages in enumerate(seen_messages)
+        if any(
+            m.get("role") == "user" and "Plan check" in (m.get("content") or "")
+            for m in messages
+        )
+    ]
+    assert not nudge_steps, f"a large single task was wrongly nagged: {nudge_steps}"
+
+
 def test_approve_tool_rejects_out_of_workspace_path(live_client, monkeypatch):
     """approve_tool must refuse a client-supplied path outside the workspace.
 
