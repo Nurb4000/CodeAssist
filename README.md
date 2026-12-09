@@ -17,6 +17,18 @@ The agent can read and write files and run commands in the workspace. **Always p
 `--workspace`**, never point it at your home directory, and review confirmation dialogs.
 Docker is recommended for an extra isolation layer.
 
+## Built for results, not token efficiency
+
+CodeAssist prioritizes **security, local execution, and correct results** over minimizing
+token use. Agent turns are multi-step: the model receives tool schemas, file contents, and
+tool output, then often re-reads or verifies before finishing. There is no aggressive
+context pruning tuned for cost. That is deliberate — this is a local-first assistant meant
+to do real work, not the cheapest possible chat client.
+
+If you connect it to a **metered or paid API**, expect noticeably higher token consumption
+(and a larger bill) than a lean chat-only setup. Use a local model or a flat-rate endpoint
+when cost matters more than capability.
+
 ## Quick Start
 
 > Always specify your project folder. Without `--workspace` (or `WORKSPACE` in Docker),
