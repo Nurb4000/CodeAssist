@@ -1,15 +1,16 @@
 ---
 name: gforth
-description: Write, run, and debug Forth programs with Gforth — conventions, verified constructs, common pitfalls, and a run/test loop
+description: Write idiomatic Forth — stack thinking, factoring, and patterns — then run and debug it with Gforth
 slash: gforth
 ---
 
-# Gforth / Forth Coding Skill
+# FORTH Coding Skill (with Gforth)
 
-Use this skill when the user wants to write, run, or debug **Forth** code using
-**Gforth**, a free implementation of Standard Forth. It covers Forth
-conventions, constructs verified against the installed build, common pitfalls,
-and a run/test loop.
+Use this skill to **write good Forth** — idiomatic, well-factored, correct code —
+and then run and debug it with **Gforth**, a free implementation of Standard
+Forth. Craft is the primary goal: thinking in stacks, factoring words well, and
+writing accurate stack effects. Gforth's build-specific quirks are secondary and
+listed near the end; they only matter because of this particular build.
 
 ## Tooling
 
@@ -40,43 +41,61 @@ gforth -e ': square dup * ; 7 square . cr' -e bye
 Pass `bye` as a **separate `-e` argument** (or as the last word inside the
 snippet). A bare `bye` CLI argument is treated as a filename, not as Forth code.
 
-Verify the interpreter and version before assuming an extension exists:
+Verify the interpreter before assuming an extension exists:
 
 ```bash
-gforth --version
+gforth --version                        # the packaged Debian build is 0.7.3
 gforth -e 'see word-name' -e bye
 ```
 
-## Forth Conventions (always follow these)
+## Mental Model: Thinking in Forth
 
-- **Postfix / Reverse Polish.** Operands precede the operator: `3 4 +` -> 7.
-  There are no parentheses for grouping.
-- **Stack-effect comments.** Put an accurate `( in -- out )` comment right after
-  every word name, preceded by a space: `: square ( n -- n*n ) dup * ;`. They are
-  the primary documentation and the main correctness guardrail.
+Before writing anything, adopt how Forth works:
+
+- **Everything is a stack game.** Values ride the data stack. A word takes
+  inputs from below its frame and leaves outputs above it. If you can't state a
+  word's `( in -- out )`, you don't yet understand what it does — stop and fix
+  that first.
+- **Words are tiny composable verbs.** A "program" is a vocabulary of small
+  words, each doing one clear thing. Resist long monolithic words; factor into
+  pieces you can test in isolation.
+- **The dictionary is your state.** For persistent or complex state use a
+  `variable` or locals (`{ a b }`) — not a tower of stack slots. Hoarding values
+  on the stack across a long word is the most common source of Forth bugs.
+- **Read left-to-right, bottom-to-top.** Operands are pushed in order; the last
+  thing pushed is on top. Trace every word by hand before running it.
+
+## Core Conventions (always follow these)
+
+- **Postfix / Reverse Polish.** Operands precede the operator: `3 4 +` -> 7, not
+  `+ 3 4`. There are no parentheses for grouping; structure comes from word order.
+- **Stack-effect comments are the contract.** Put an accurate `( in -- out )`
+  right after every word name, preceded by a space:
+  `: square ( n -- n*n ) dup * ;`. They are the primary documentation and the
+  main correctness guardrail.
 - **Colon definitions.** `: name ( ... -- ... ) body ;`. Keep words small and
   factored; one clear responsibility each.
-- **The dictionary is the state.** Data lives on the data stack, loop/control
-  state on the return/control stack. Do not hoard values across long words; use
-  a `variable` or locals instead.
+- **Name words as verbs.** `print-total`, `double`, `nth-root` — not `x1` or
+  `do_it`.
 - **Case-insensitive**, whitespace/token delimited. `\` starts a line comment;
   `( ... )` is a comment (do not omit the space after `(`).
 - **Strings.** Use `s" ... "` for a string (address + length) and `." ... "` to
   print one. A bare `"..."` is **not** a string literal.
 - `.` prints a value followed by a space; `cr` emits a newline.
 
-## Verified Constructs
+## Idiomatic Patterns
 
-These were tested with the packaged Gforth (0.7.3 on Debian/Ubuntu). Prefer them
-unless the user's build is known to differ.
+Prefer these idioms. They are correct Standard Forth and read cleanly.
 
 ### Arithmetic & stack manipulation
 ```forth
 : square ( n -- n*n ) dup * ;       \ 7 square . -> 49
 3 4 + .                              \ 7
 10 3 mod .                           \ 1
-1 2 swap . . cr                      \ 1 2 (then swap leaves 2 1)
+1 2 swap . . cr                      \ 1 2 (swap leaves 2 1)
 ```
+Learn the stack shufflers cold — `dup swap over rot -rot tuck pick` — because
+clear shuffling beats clever one-liners.
 
 ### Conditionals — use an explicit `then`
 Rename to avoid collisions with standard words such as `max`, `abs`, and `sign`:
@@ -85,11 +104,10 @@ Rename to avoid collisions with standard words such as `max`, `abs`, and `sign`:
 : signum ( n -- -1/0/1 ) dup 0 < if drop -1 else 0 > if 1 else 0 then then ;
 : my-abs ( n -- |n| ) dup 0 < if negate then ;
 ```
-
 Every `if` needs a matching `then`, including after `else`. Do not rely on `;`
 to close an unfinished control structure.
 
-### Counted loops — DO/LOOP
+### Counted loops — DO / ?DO / +DO
 `do` takes **`( limit start -- )`**, so `5 0 do` counts 0 through 4:
 ```forth
 : zero-to-four ( -- ) 5 0 do i . loop ;          \ 0 1 2 3 4
@@ -97,7 +115,8 @@ to close an unfinished control structure.
 : evens ( -- ) 10 0 do i . 2 +loop ;             \ 0 2 4 6 8
 ```
 `?do` skips the body when `start >= limit`; `+loop` steps by the value on the
-stack. `unloop` exits a loop early. Inside a loop, `i` is the current index.
+stack; `unloop` exits a loop early. Inside a loop, `i` is the current index.
+Prefer counted loops for "repeat N times".
 
 ### BEGIN loops
 Both forms work and are the clearest choice when the number of iterations is not
@@ -121,12 +140,18 @@ body raises `Undefined word`. Use `recurse`.
 Locals are a Gforth extension; keep them short-lived and do not mix them with
 complex stack choreography.
 
+### Strings & output
+```forth
+s" hello world" type cr
+." literal text with /slashes/ and : colons" cr
+```
+
 ### File I/O — check the IOR with `throw`
 `open-file` / `create-file` return `( file-id ior )`; `throw` raises on a
 non-zero IOR. `create-file` creates or truncates; `open-file` with `r/o` reads an
 existing file.
 ```forth
-\ Read a file (buffer must be allocated first; buffer: is not available here)
+\ Read a file (allocate the buffer first; buffer: is not available here)
 create buf 4096 allot
 s" data.txt" r/o open-file throw constant in
 buf 4096 in read-file throw buf swap type
@@ -137,8 +162,8 @@ s" out.txt" w/o create-file throw constant out
 s" hello" out write-file throw
 out close-file throw
 ```
-A successful read returns the byte count; `read-file` consumes the address and
-length, so push the buffer address again (`buf swap type`) before printing.
+`read-file` consumes the address and length and returns the byte count, so push
+the buffer address again (`buf swap type`) before printing.
 
 ### Inspection
 ```forth
@@ -151,7 +176,7 @@ words             \ list dictionary words (very long)
 
 1. **Bare `"..."` is not a string.** Use `s" ... "` or `." ... "`.
 2. **DO/LOOP order is `( limit start )`.** `5 0 do` counts 0..4; `0 5 do` starts
-   at 5 and counts upward, often looping forever.
+   at 5 and counts upward, often wrapping and looping forever.
 3. **Self-reference needs `recurse`.** A word cannot call itself by name until
    after `;`.
 4. **`bye` as a CLI argument is a filename.** Use `-e bye` or end the snippet
@@ -166,32 +191,47 @@ words             \ list dictionary words (very long)
    invoking Gforth directly, discard lines starting with `Gforth ` or
    `Gforth comes with`, plus its `Type ... to exit` hint.
 8. **File writes need the right open mode.** `open-file` with `w/o` writes at the
-   start but does **not** truncate an existing file; use `create-file` to
-   replace it.
+   start but does **not** create or truncate a file; use `create-file` to create
+   or replace it.
 9. **Do not redefine standard words.** Names such as `max`, `abs`, `sign`, and
    `zeros` already exist; redefining them can break other code. Pick a distinct
    name (`my-max`, `signum`, ...).
 
-## Quick Correctness Checklist
+## Design & Correctness Checklist
 
 Before declaring a snippet working:
-- [ ] Every definition has an accurate `( in -- out )` stack effect.
-- [ ] Every `if` / `else` has a matching `then`.
+- [ ] Every word has an accurate `( in -- out )` stack effect.
+- [ ] Each word does one thing; long words are factored into smaller ones.
+- [ ] State that must persist uses `variable` or locals, not stack hoarding.
+- [ ] Every `if` / `else` has a matching explicit `then`.
 - [ ] Counted loops use `( limit start )` order and the intended bounds.
-- [ ] Recursion uses `recurse`, not a self-referential name.
+- [ ] Condition loops use `BEGIN ... WHILE ... REPEAT` or `BEGIN ... UNTIL`.
+- [ ] Recursion has a base case and uses `recurse`.
 - [ ] Strings use `s" ... "` / `." ... "`, not bare quotes.
-- [ ] Exotic extension words were confirmed with `see` on this build.
+- [ ] Words are named as verbs.
 - [ ] The snippet or file was run and the exit code checked.
 
 ## Workflow
 
 1. **Clarify** the task and the expected output.
-2. **Write** small, factored words with correct stack effects.
-3. **Run** the `gforth` tool with `code` (or `file_path`) and check the exit code.
-4. **Verify** the output; if wrong, inspect with `inspect_word`, `see`, `.s`, or
-   `words`.
-5. **Iterate** on failures, respecting the pitfalls above.
-6. **Report** the result and any build-specific caveats.
+2. **Design** in Forth: decide the vocabulary of small words, their stack
+   effects, and how they compose. Write the stack-effect comments first.
+3. **Write** small, factored words following the idioms above.
+4. **Run** the `gforth` tool with `code` (or `file_path`) and check the exit code.
+5. **Verify** the output; if wrong, hand-trace the stacks, then inspect with
+   `inspect_word`, `see`, `.s`, or `words`.
+6. **Refactor** toward smaller, clearer words once it works.
+7. **Report** the result and any build-specific caveats.
+
+## Environment Notes (verified: Gforth 0.7.3)
+
+- The packaged interpreter on Debian/Ubuntu is **0.7.3**, not 1.0.2. Version
+  claims from other machines do not transfer; check `gforth --version`.
+- Verified working: `s"`/`."`, `BEGIN/WHILE/REPEAT`, `BEGIN/UNTIL`, `DO/LOOP`,
+  `?DO`, `+LOOP`, `recurse`, locals `{ a b }`, `open-file`/`create-file`,
+  `char+`, `.s`, `see`, and `words`.
+- Missing extensions: `string+`, `pwd`, `which`, `under`, `n@`, `nvar:`,
+  `buffer:`.
 
 ## Install (if Gforth is missing)
 

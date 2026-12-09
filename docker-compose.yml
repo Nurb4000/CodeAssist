@@ -26,6 +26,10 @@ services:
       # SSH keys/known_hosts for the remote test VM go in <AUTH_DIR>/ssh and are
       # visible in the container at /auth/ssh (key file must be chmod 600).
       - ${AUTH_DIR:-${HOME:-${USERPROFILE}}/.codeassist/auth}:/auth
+      # Follow the host's timezone so session names, export filenames, the
+      # prompt's date, and Knowledge Base date filters match the user's clock.
+      # Set TZ in .env (or the shell) to override; persisted timestamps stay UTC.
+      - /etc/localtime:/etc/localtime:ro
     environment:
       - CODEASSIST_WORKSPACE=/workspace
       - CODEASSIST_DATA_DIR=/app/data
@@ -50,7 +54,10 @@ services:
       - CODEASSIST_REMOTE_TEST_VM_FALLBACK_TO_LOCAL=${REMOTE_TEST_VM_FALLBACK_TO_LOCAL:-}
       - CODEASSIST_REMOTE_TEST_VM_STRICT_HOST_KEY_CHECKING=${REMOTE_TEST_VM_STRICT_HOST_KEY_CHECKING:-}
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-      - TZ=UTC
+      # Compose maps host/.env TZ here so an empty value never sets TZ (which
+      # would force UTC and defeat the mounted /etc/localtime). The entrypoint
+      # exports TZ only when this is non-empty.
+      - CODEASSIST_TZ=${TZ:-}
     # Let the browser tool reach a dev server running on the Docker host at
     # http://host.docker.internal:<port> (add that host to
     # [browser] allowed_private_hosts in config.docker.toml).
