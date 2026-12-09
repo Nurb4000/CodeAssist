@@ -210,7 +210,11 @@ CodeAssist can create skills/tools when it detects repetitive workflows, but **b
 4. **Auto-creation** — only if enabled *and* confidence meets `min_confidence`; creations are logged to the KB.
 5. **Hot reload** — new skills/custom tools become available without a restart.
 
-Manual creation is also available in chat via `create_skill` and `create_tool`. Custom tools are Python files in `runtime/custom_tools/`:
+Manual creation is also available in chat via `create_skill` and `create_tool`. Use `create_skill`
+for reusable instructions. For tools, prefer the shipped `Tool` subclass format in
+`codeassist/tools/` when the functionality belongs in the product; `create_tool` writes a
+**runtime custom tool** in `runtime/custom_tools/` using the trust-gated `TOOLS` dict + module-level
+`execute()` shape:
 
 ```python
 from codeassist.tools import ToolResult
@@ -229,6 +233,10 @@ TOOLS = {
 async def execute(input: str) -> ToolResult:
     return ToolResult(output=f"Processed: {input}")
 ```
+
+Custom tools are loaded per workspace and require trust approval before they run; they are not the
+shipped-tool format. The packaged `extension-authoring` skill (`/authoring`) documents both paths
+and the verification/review steps for adding or revising a skill or tool.
 
 Check what is enabled and what was detected with `GET /api/knowledge/auto-creation/status` (or the KB GUI settings page).
 

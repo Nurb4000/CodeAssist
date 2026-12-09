@@ -37,8 +37,9 @@ class CreateSkill(Tool):
     name = "create_skill"
     description = (
         "Create a new skill for repetitive workflows. "
-        "Skills are markdown files that define reusable workflows. "
-        "The skill is saved to runtime/skills/ and becomes available immediately."
+        "Skills are markdown instructions saved to runtime/skills/ and available immediately. "
+        "Before writing, verify every command and version claim by running it in this "
+        "environment, and state the tested version in the skill body."
     )
     parameters = {  # noqa: RUF012
         "type": "object",
