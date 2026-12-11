@@ -401,3 +401,54 @@ class _PinnedHTTPTransport(httpx._transports.default.AsyncHTTPTransport):
         elif isinstance(pool, (httpcore.AsyncHTTPProxy, httpcore.AsyncSOCKSProxy)):
             # Proxy pools reuse the same network backend for their hops.
             pool.network_backend = network_backend
+
+def _normalize_domain(value: str) -> str:
+    return (value or "").strip().lower().rstrip(".")
+
+
+def _domain_matches(hostname: str, pattern: str) -> bool:
+    host = _normalize_domain(hostname)
+    pat = _normalize_domain(pattern)
+    if not host or not pat:
+        return False
+    if pat.startswith("*."):
+        pat = pat[2:]
+    if pat.startswith("."):
+        pat = pat.lstrip(".")
+        return host == pat or host.endswith("." + pat)
+    return host == pat or host.endswith("." + pat)
+
+
+def check_web_domain_policy(url: str, *, config=None) -> tuple[bool, str]:
+    """Check URL hostname against outbound web domain policy.
+
+    Returns (allowed, reason). SSRF/private-range checks are handled separately
+    by ``validate_url``; this only applies domain governance.
+    """
+    if config is None:
+        try:
+            from . import live_config
+            config = live_config()
+        except Exception:  # noqa: BLE001
+            config = None
+    tools_cfg = getattr(config, "tools", None)
+    policy = str(getattr(tools_cfg, "web_domain_policy", "allow_all") or "allow_all").lower()
+    if policy == "allow_all":
+        return True, ""
+
+    try:
+        hostname = (urlparse(url).hostname or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        return False, "invalid URL"
+    if not hostname:
+        return False, "URL has no hostname"
+
+    allowed = list(getattr(tools_cfg, "allowed_web_domains", []) or [])
+    if any(_domain_matches(hostname, pat) for pat in allowed):
+        return True, ""
+
+    if policy == "allowlist":
+        return False, f"domain '{hostname}' is not in [tools].allowed_web_domains"
+    if policy == "confirm_new":
+        return False, f"domain '{hostname}' is not pre-approved for outbound web access"
+    return True, ""

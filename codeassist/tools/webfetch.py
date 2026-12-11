@@ -3,7 +3,7 @@ from pathlib import Path
 import httpx
 
 from . import Tool, ToolResult
-from .security import _PinnedHTTPTransport, validate_url
+from .security import _PinnedHTTPTransport, check_web_domain_policy, validate_url
 
 # Shared client reused across calls to avoid per-request TCP overhead.
 # Lazy-initialized on first use; connection pool handles concurrency.
@@ -68,6 +68,15 @@ class WebFetchTool(Tool):
             return ToolResult(
                 output=f"Error: URL '{url}' targets a private or internal network and is not allowed",
                 error=True
+            )
+        allowed, reason = check_web_domain_policy(url)
+        if not allowed:
+            return ToolResult(
+                output=(
+                    f"Error: URL '{url}' blocked by web domain policy: {reason}. "
+                    "Ask the user to approve this domain or add it to [tools].allowed_web_domains."
+                ),
+                error=True,
             )
 
         try:

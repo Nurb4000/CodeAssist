@@ -6,7 +6,7 @@ from datetime import UTC
 import httpx
 
 from . import Tool, ToolResult
-from .security import validate_url
+from .security import check_web_domain_policy, validate_url
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +92,10 @@ class WebSearchTool(Tool):
                 deep_results.append(
                     f"## {url}\n\n_Skipped: URL targets a private or internal network._"
                 )
+                continue
+            allowed, reason = check_web_domain_policy(url)
+            if not allowed:
+                deep_results.append(f"## {url}\n\n_Skipped: blocked by web domain policy ({reason})._")
                 continue
             try:
                 client = _get_fetch_client()
