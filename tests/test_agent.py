@@ -480,6 +480,32 @@ class TestAgentConfirmation:
         await agent.set_trust(trust_workspace=True)
         assert await agent.needs_confirmation("write", {"file_path": "/tmp/test.py"})
 
+    @pytest.mark.asyncio
+    async def test_needs_confirmation_create_skill(self, agent):
+        """Skill creation persists instruction-like behavior and must require confirmation."""
+        assert await agent.needs_confirmation("create_skill", {"name": "x", "description": "y", "content": "z"})
+
+    @pytest.mark.asyncio
+    async def test_needs_confirmation_sensitive_instruction_write(self, agent, mock_config):
+        """Writes to instruction/skill paths need confirmation even in trusted workspace."""
+        await agent.set_trust(trust_workspace=True)
+        for path in [
+            str(mock_config.workspace / "runtime" / "skills" / "x.md"),
+            str(mock_config.workspace / "AGENTS.md"),
+            str(mock_config.workspace / ".codeassist" / "skills" / "x.md"),
+            str(mock_config.workspace / ".claude" / "commands" / "x.md"),
+        ]:
+            assert await agent.needs_confirmation("write", {"file_path": path})
+            assert await agent.needs_confirmation("edit", {"file_path": path})
+
+    @pytest.mark.asyncio
+    async def test_needs_confirmation_normal_workspace_write_still_trusted(self, mock_config, agent):
+        """Normal in-workspace source writes keep existing trust behavior."""
+        await agent.set_trust(trust_workspace=True)
+        file_path = str(mock_config.workspace / "src" / "main.py")
+        assert not await agent.needs_confirmation("write", {"file_path": file_path})
+
+
     def test_is_in_workspace(self, mock_config, agent):
         """Test _is_in_workspace helper."""
         # Create a file in the workspace

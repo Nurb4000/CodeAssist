@@ -54,7 +54,7 @@ _RESTORE_MESSAGE_ID: ContextVar[str | None] = ContextVar(
 # Legacy: tools that require user confirmation (replaced by permission_manager).
 # Still used as a fallback when the permission system raises an exception.
 # TODO: Remove once all callers have migrated to the permission system.
-CONFIRM_TOOLS = {"write", "edit", "shell", "git"}
+CONFIRM_TOOLS = {"write", "edit", "shell", "git", "create_skill"}
 
 # Web-access tools whose activity is surfaced to the optional live web-activity
 # monitor (see Agent._web_activity). Kept explicit so a new network tool is not
@@ -1639,9 +1639,29 @@ class Agent:
         if tool_name == "shell" and self._trust_shell:
             return False
 
-        # Check workspace write trust (legacy) — only skip for in-workspace paths
-        if self._workspace_trusted_for(tool_name, file_path):
-            return False
+        # Sensitive instruction/persistence surfaces: writing skill/instruction
+        # files can alter future agent behavior. Require confirmation even for
+        # in-workspace paths unless explicitly trusted per-tool/session.
+        if tool_name in ("write", "edit") and file_path:
+            norm = str(file_path).replace("\\", "/").lower()
+            sensitive_parts = (
+                "/runtime/skills/",
+                "/.codeassist/skills/",
+                "/.claude/commands/",
+                "/.opencode/commands/",
+            )
+            sensitive_names = ("/agents.md", "/claude.md", "/copilot-instructions.md")
+            if any(p in norm for p in sensitive_parts) or norm.endswith(sensitive_names):
+                # fall through to normal permission flow below (will confirm)
+                pass
+            else:
+                # Check workspace write trust (legacy) — only skip for in-workspace paths
+                if self._workspace_trusted_for(tool_name, file_path):
+                    return False
+        else:
+            # Check workspace write trust (legacy) — only skip for in-workspace paths
+            if self._workspace_trusted_for(tool_name, file_path):
+                return False
 
         # Per-tool session trust ("trust this tool for the rest of this session")
         # Take a snapshot under lock to avoid race with concurrent writes.
@@ -1679,6 +1699,7 @@ class Agent:
             # broken permission system is visible instead of transparently open.
             log.warning("Permission check for %s failed; requiring confirmation: %s", tool_name, e)
             return True
+
 
         # Legacy fallback for an "ask" ruleset decision: tools in CONFIRM_TOOLS
         # still require confirmation.
