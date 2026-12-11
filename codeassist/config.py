@@ -209,7 +209,7 @@ class ToolOutputConfig:
 class InstructionsConfig:
     paths: list[str] = field(default_factory=list)
     disable_project_config: bool = False
-    # Scope of the AGENTS.md/CLAUDE.md walk up from the workspace. "workspace"
+    # Scope of the AGENTS.md walk up from the workspace. "workspace"
     # only inspects the workspace dir; "workspace+parent" also checks one parent
     # (e.g. a monorepo root). The old default walked to filesystem root, so an
     # AGENTS.md in the home dir or "/" became authoritative model instructions.

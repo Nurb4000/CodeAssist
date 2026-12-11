@@ -1655,10 +1655,9 @@ class Agent:
             sensitive_parts = (
                 "/runtime/skills/",
                 "/.codeassist/skills/",
-                "/.claude/commands/",
                 "/.opencode/commands/",
             )
-            sensitive_names = ("/agents.md", "/claude.md", "/copilot-instructions.md")
+            sensitive_names = ("/agents.md", "/copilot-instructions.md")
             if any(p in norm for p in sensitive_parts) or norm.endswith(sensitive_names):
                 # fall through to normal permission flow below (will confirm)
                 pass

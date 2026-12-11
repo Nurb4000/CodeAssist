@@ -209,11 +209,11 @@ Additional controls:
 - **Remote instruction URL allowlist** (`[instructions].require_allowlist` +
   `[instructions].allowed_instruction_urls`): when enabled, only listed URLs are fetched as
   instructions, so a poisoned instruction URL cannot be pulled into the system prompt.
-- **Instruction-file change detection**: local AGENTS.md/CLAUDE.md hashes are recorded on first
-  use and flagged if they change before being trusted again.
+- **Instruction-file change detection**: local AGENTS.md hashes are recorded on first use and
+  flagged if they change before being trusted again.
 - **Persistence gates**: `create_skill` requires confirmation; writes/edits to instruction/skill
-  files (AGENTS.md, CLAUDE.md, skill/command dirs) require confirmation even when workspace
-  writes are otherwise trusted.
+  files (AGENTS.md, skill/command dirs) require confirmation even when workspace writes are
+  otherwise trusted.
 
 These are defense-in-depth measures — they reduce prompt-injection risk but do not eliminate it.
 Review fetched origins and confirmations before allowing actions that follow untrusted content.

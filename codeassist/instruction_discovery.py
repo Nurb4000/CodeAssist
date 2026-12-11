@@ -1,7 +1,7 @@
 """Instruction file discovery system.
 
 Walks up the directory tree from workspace to find project instruction files
-(AGENTS.md, CLAUDE.md). Also supports remote URLs and global config instructions.
+(AGENTS.md). Also supports remote URLs and global config instructions.
 Discovered instructions are injected into the system prompt.
 """
 
@@ -17,12 +17,14 @@ import httpx
 log = logging.getLogger(__name__)
 
 # File used to persist hashes of trusted project instruction files so a change
-# to AGENTS.md/CLAUDE.md between sessions is detected (TOFU: trust on first use,
-# warn on change). Kept in the user config dir; not part of the workspace.
+# to AGENTS.md between sessions is detected (TOFU: trust on first use, warn on
+# change). Kept in the user config dir; not part of the workspace.
 TOFU_HASH_FILE = Path.home() / ".config" / "codeassist" / "instruction_hashes.json"
 
-# Well-known instruction file names (checked in order of priority)
-INSTRUCTION_FILENAMES = ["AGENTS.md", "CLAUDE.md"]
+# Well-known instruction file names (checked in order of priority). Only AGENTS.md
+# is discovered as a project instruction file; CLAUDE.md was dropped to avoid
+# implying a tie to the Anthropic Claude project.
+INSTRUCTION_FILENAMES = ["AGENTS.md"]
 
 # Global config directory for user-level instructions
 GLOBAL_CONFIG_DIR = Path.home() / ".config" / "codeassist"
@@ -187,7 +189,7 @@ class InstructionDiscoverer:
         Args:
             workspace: The workspace root directory.
             config_paths: Additional paths/URLs from config [instructions].paths.
-            disable_project_config: If True, skip AGENTS.md/CLAUDE.md discovery.
+            disable_project_config: If True, skip AGENTS.md discovery.
             scope: How far up the tree to look for project instructions.
 
         Returns:
@@ -200,7 +202,7 @@ class InstructionDiscoverer:
         if require_allowlist is not None:
             self._require_allowlist = require_allowlist
 
-        # 1. Discover project-level instructions (AGENTS.md, CLAUDE.md)
+        # 1. Discover project-level instructions (AGENTS.md)
         if not disable_project_config:
             project_sources = await self._discover_project_instructions(
                 workspace, scope=scope or "workspace+parent"
