@@ -261,7 +261,7 @@ retention_days = 7
 # Supports local paths and HTTP(S) URLs
 paths = []
 
-# Disable automatic discovery of AGENTS.md / CLAUDE.md in workspace
+# Disable automatic discovery of AGENTS.md in workspace
 disable_project_config = false
 
 # Require remote (HTTP(S)) instruction URLs to appear in allowed_instruction_urls.

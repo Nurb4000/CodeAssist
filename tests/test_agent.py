@@ -493,7 +493,6 @@ class TestAgentConfirmation:
             str(mock_config.workspace / "runtime" / "skills" / "x.md"),
             str(mock_config.workspace / "AGENTS.md"),
             str(mock_config.workspace / ".codeassist" / "skills" / "x.md"),
-            str(mock_config.workspace / ".claude" / "commands" / "x.md"),
         ]:
             assert await agent.needs_confirmation("write", {"file_path": path})
             assert await agent.needs_confirmation("edit", {"file_path": path})

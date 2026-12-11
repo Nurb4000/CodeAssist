@@ -51,12 +51,12 @@ class TestDiscoveryScope:
         ws = tmp_path / "ws"
         ws.mkdir()
         parent = ws.parent
-        (parent / "CLAUDE.md").write_text("parent-level")
+        (parent / "AGENTS.md").write_text("parent-level")
 
         loaded = await discoverer.discover(
             workspace=ws, scope="workspace+parent", disable_project_config=False
         )
-        assert [s.path for s in loaded] == [str(parent / "CLAUDE.md")]
+        assert [s.path for s in loaded] == [str(parent / "AGENTS.md")]
 
     @pytest.mark.asyncio
     async def test_root_walk_capped_at_one_parent(self, discoverer, tmp_path):

@@ -167,7 +167,7 @@ CodeAssist treats content fetched from the web, browser, search results, HTTP re
 - `browser`: page snapshots, console/network output, and JS evaluation results are labeled as untrusted page content.
 - MCP: tool/resource/prompt results are labeled as untrusted MCP content.
 - Instruction files: remote instruction sources are labeled untrusted. Project instruction files (e.g. `AGENTS.md`) are treated as project context but do not override system/safety/user instructions.
-- Persistence gates: `create_skill` requires confirmation; writes/edits to instruction/skill files (e.g. `AGENTS.md`, `CLAUDE.md`, `runtime/skills/`, `.codeassist/skills/`, `.claude/commands/`) require confirmation even when workspace writes are otherwise trusted.
+- Persistence gates: `create_skill` requires confirmation; writes/edits to instruction/skill files (e.g. `AGENTS.md`, `runtime/skills/`, `.codeassist/skills/`, `.opencode/commands/`) require confirmation even when workspace writes are otherwise trusted.
 - Taint-to-sink confirmation: if a turn ingests untrusted web content that carried injection signals or had hidden content stripped, the next risky action (shell/write/edit/git/http) shows a risk hint in the confirm dialog so the user can confirm it is intentional.
 
 ### Configurable egress and instruction-source controls
@@ -193,7 +193,7 @@ allowed_instruction_urls = []
 ```
 
 - **Domain egress** limits which hosts the agent can contact and helps break "fetch mutable instructions" / exfiltration chains. `confirm_new` ties into the permission system (first-time domain in a session requires confirmation); `allowlist` is a hard block.
-- **Remote instruction allowlist** stops a poisoned/injected instruction URL from being pulled into the system prompt. Local `AGENTS.md`/`CLAUDE.md` discovery is unaffected.
+- **Remote instruction allowlist** stops a poisoned/injected instruction URL from being pulled into the system prompt. Local `AGENTS.md` discovery is unaffected.
 - **AGENTS.md change detection**: first-seen hashes of workspace instruction files are recorded and compared so a modified `AGENTS.md` is flagged rather than silently trusted again.
 
 This is defense-in-depth, not a complete prompt-injection solution. Review fetched origins and confirmations before allowing actions that follow untrusted content.

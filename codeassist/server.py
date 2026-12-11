@@ -1153,7 +1153,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     current_agent_name = await resolve_agent_name()
     agent_config_obj = agent_manager.get_agent(current_agent_name)
 
-    # Discover and load project instructions (AGENTS.md, CLAUDE.md, etc.)
+    # Discover and load project instructions (AGENTS.md)
     discoverer = get_instruction_discoverer()
     instruction_sources = await discoverer.discover(
         workspace=ws_state["workspace"],

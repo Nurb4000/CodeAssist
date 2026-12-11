@@ -64,7 +64,6 @@ class TestInstructionDiscovery:
         # Create nested directory structure with AGENTS.md at root
         (tmp_path / "AGENTS.md").write_text("# Root Instructions")
         (tmp_path / "src").mkdir()
-        (tmp_path / "src" / "CLAUDE.md").write_text("# Nested Instructions")
 
         discoverer = InstructionDiscoverer()
         sources = await discoverer.discover(workspace=tmp_path)
@@ -92,7 +91,7 @@ class TestInstructionDiscovery:
         discoverer = InstructionDiscoverer()
         discoverer.sources = [
             type('Source', (), {'loaded': True, 'is_url': False, 'filename': 'AGENTS.md', 'content': '# A'})(),
-            type('Source', (), {'loaded': True, 'is_url': False, 'filename': 'CLAUDE.md', 'content': '# B'})(),
+            type('Source', (), {'loaded': True, 'is_url': False, 'filename': 'PROJECT.md', 'content': '# B'})(),
             type('Source', (), {'loaded': False, 'is_url': False, 'filename': 'missing.md', 'content': ''})(),
         ]
         combined = discoverer.get_combined_content()
