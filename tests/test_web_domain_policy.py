@@ -31,10 +31,11 @@ def test_allowlist_allows_suffix():
     assert ok
 
 
-def test_confirm_new_reports_unapproved():
+def test_confirm_new_allows_at_tool_level():
+    # confirm_new is enforced by the agent (prompt before first contact), not by
+    # hard-blocking the tool, so the tool-level check permits unapproved domains.
     cfg = _Cfg()
     cfg.tools.web_domain_policy = "confirm_new"
     cfg.tools.allowed_web_domains = ["good.example"]
     ok, reason = check_web_domain_policy("https://other.example", config=cfg)
-    assert not ok
-    assert "not pre-approved" in reason
+    assert ok

@@ -505,6 +505,21 @@ class TestAgentConfirmation:
         file_path = str(mock_config.workspace / "src" / "main.py")
         assert not await agent.needs_confirmation("write", {"file_path": file_path})
 
+    @pytest.mark.asyncio
+    async def test_needs_confirmation_web_domain_confirm_new(self, agent, mock_config):
+        """confirm_new web policy should prompt for unapproved domains."""
+        mock_config.tools.web_domain_policy = "confirm_new"
+        mock_config.tools.allowed_web_domains = ["allowed.example"]
+        assert await agent.needs_confirmation("webfetch", {"url": "https://evil.example/x"})
+        assert not await agent.needs_confirmation("webfetch", {"url": "https://allowed.example/x"})
+
+    @pytest.mark.asyncio
+    async def test_needs_confirmation_web_domain_allow_all(self, agent, mock_config):
+        mock_config.tools.web_domain_policy = "allow_all"
+        mock_config.tools.allowed_web_domains = []
+        assert not await agent.needs_confirmation("webfetch", {"url": "https://evil.example/x"})
+
+
 
     def test_is_in_workspace(self, mock_config, agent):
         """Test _is_in_workspace helper."""
