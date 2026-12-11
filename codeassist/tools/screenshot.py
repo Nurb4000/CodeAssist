@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ..timeutil import local_now
 from . import Tool, ToolResult, live_config
-from .security import validate_path, validate_url
+from .security import check_web_domain_policy, validate_path, validate_url
 
 log = logging.getLogger(__name__)
 
@@ -186,6 +186,12 @@ class ScreenshotTool(Tool):
                         f"Error: URL '{url}' targets a private or internal "
                         "network and is not allowed"
                     ),
+                    error=True,
+                )
+            allowed, reason = check_web_domain_policy(url)
+            if not allowed:
+                return ToolResult(
+                    output=f"Error: URL '{url}' blocked by web domain policy: {reason}.",
                     error=True,
                 )
             return url

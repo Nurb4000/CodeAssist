@@ -93,6 +93,14 @@ class ToolConfig:
     # and example TOMLs so internal pages are reachable without whitelisting each
     # host. Toggle live from Admin > Settings.
     allow_private: bool = False
+    # Outbound web egress policy for webfetch/http/websearch deep fetch/screenshot.
+    # "allow_all" preserves existing behavior (SSRF checks still apply).
+    # "allowlist" blocks domains not in allowed_web_domains.
+    # "confirm_new" requires confirmation for domains not pre-approved/allowed.
+    web_domain_policy: str = "allow_all"
+    # Domains/hosts allowed for outbound web tools when policy is allowlist/confirm_new.
+    # Entries match exact host or suffix (".example.com" matches subdomains).
+    allowed_web_domains: list[str] = field(default_factory=list)
     # Tokens of a single tool result kept in the conversation. Kept lean on
     # purpose: oversized tool outputs (grep/read/shell dumps) fill context fast
     # and make the model lose track mid-run. opencode caps this at ~2k chars;
@@ -667,6 +675,8 @@ class Config:
                 websearch_engine=tools_raw.get("websearch_engine", "duckduckgo"),
                 tool_output_max_tokens=tools_raw.get("tool_output_max_tokens", 2000),
                 allow_private=tools_raw.get("allow_private", False),
+                web_domain_policy=str(tools_raw.get("web_domain_policy", "allow_all") or "allow_all"),
+                allowed_web_domains=list(tools_raw.get("allowed_web_domains", []) or []),
                 codemode=CodeModeConfig(
                     enabled=bool(cm_raw.get("enabled", True)),
                     timeout_ms=max(1, int(cm_raw.get("timeout_ms", 120000))),

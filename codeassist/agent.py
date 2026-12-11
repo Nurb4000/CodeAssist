@@ -1670,6 +1670,33 @@ class Agent:
         if tool_name in trusted_tools:
             return False
 
+        # Outbound web domain governance: in confirm_new mode, prompt before
+        # contacting an unapproved domain. The tool also enforces policy as a
+        # hard backstop (e.g. allowlist mode, or if a call bypasses confirmation).
+        if tool_name in ("webfetch", "http", "screenshot", "websearch"):
+            try:
+                from urllib.parse import urlparse
+                from .tools.security import _domain_matches
+                tools_cfg = getattr(self.config, "tools", None)
+                policy = str(getattr(tools_cfg, "web_domain_policy", "allow_all") or "allow_all").lower()
+                if policy == "confirm_new":
+                    allowed = list(getattr(tools_cfg, "allowed_web_domains", []) or [])
+                    urls = []
+                    if tool_name == "websearch":
+                        # websearch itself goes to a configured engine; deep fetches validate
+                        # per URL in-tool. Do not block generic search on domain policy.
+                        urls = []
+                    else:
+                        u = arguments.get("url") or ""
+                        if u:
+                            urls = [u]
+                    for u in urls:
+                        host = (urlparse(u if "://" in u else "https://" + u).hostname or "").lower()
+                        if host and not any(_domain_matches(host, pat) for pat in allowed):
+                            return True
+            except Exception as e:  # noqa: BLE001
+                log.debug("Web domain confirmation check failed for %s: %s", tool_name, e)
+
         # Arity-based approval reduction for shell commands: read-only commands
         # auto-approve while destructive commands still require confirmation.
         if tool_name == "shell":
