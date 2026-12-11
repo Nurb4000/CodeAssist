@@ -227,6 +227,11 @@ After you send a message, the agent works through it using tools. You watch this
   - **Allow once**, or **Always allow <tool> for this session** (session-scoped trust), and
   - **Always allow (remember permanently)** — persists the choice across sessions via the trust
     registry.
+  - If the turn recently ingested untrusted web content (a page/search result flagged with
+    injection signals, or with hidden/invisible text stripped), a risky follow-up action
+    (shell/write/edit/git/http) shows a **risk hint** in the dialog — "This action follows
+    recently ingested untrusted web content; confirm it is intentional." This is a prompt-injection
+    safeguard; review the command/URL/path before approving.
 - **The agent can ask you a question.** Some tools (the `question` tool) pause the turn and open a
   dialog with options or a free-text field. Answer it and the turn resumes; the dialog stays open
   until answered.
