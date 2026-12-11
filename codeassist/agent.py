@@ -61,6 +61,9 @@ CONFIRM_TOOLS = {"write", "edit", "shell", "git", "create_skill"}
 # silently hidden from the monitor. `screenshot` fetches a URL through Chrome
 # (CDP) and captures it, so like webfetch/http/browser it is a web-access tool.
 WEB_ACTIVITY_TOOLS = {"webfetch", "http", "browser", "screenshot"}
+# Actions a prompt-injected agent would abuse to sink untrusted data. Used to
+# elevate confirmation UX when such an action follows untrusted web content.
+RISKY_SINK_TOOLS = {"shell", "write", "edit", "git", "http"}
 
 # Cap attached screenshots so one large full-page capture cannot bloat the WS
 # payload for every viewer; larger captures fall back to a text-only row.
@@ -924,6 +927,11 @@ class Agent:
         self._confirm_answers: dict[str, str] = {}
         self._confirm_tools: dict[str, str] = {}
         self._confirm_requests: dict[str, dict] = {}
+        # Taint flag: set when this turn ingested untrusted web content that
+        # carried injection signals or stripped hidden carriers. Used to elevate
+        # confirmation UX for the next risky action (shell/write/edit/git/http),
+        # per the prompt-injection remediation plan (P2 #10).
+        self._untrusted_content_seen: bool = False
         # Session trust flags (seeded from the session-scoped store so a
         # reconnected WS for the same session keeps its trust).
         stored_trust = SESSION_TRUST.get(self.session.id, {})
@@ -1774,6 +1782,16 @@ class Agent:
 
         success = not isinstance(result, BaseException) and not getattr(result, "error", False)
 
+        # Taint tracking: if this web result carried injection signals or had
+        # hidden/invisible content stripped, mark the turn so the next risky
+        # action can be confirmed with a risk hint (prompt-injection defense).
+        if success:
+            out = getattr(result, "output", "") or ""
+            if ("Possible prompt-injection patterns detected" in out
+                    or "Hidden HTML text contained prompt-injection-like patterns" in out
+                    or "Removed hidden/invisible HTML text" in out):
+                self._untrusted_content_seen = True
+
         image = None
         # The `browser` action="screenshot" and the standalone `screenshot` tool
         # both return "... at <path>\nURL: <url>", so one parser serves both. The
@@ -1795,6 +1813,29 @@ class Agent:
         if image is not None:
             payload["image"] = image
         return AgentEvent("web_activity", payload)
+
+    def _risky_action_hint(self, tool_name: str, arguments: dict) -> str | None:
+        """Return a confirmation risk hint when a risky action follows untrusted web content.
+
+        Risky "sinks" (shell/write/edit/git/http to an unapproved domain) are exactly the
+        actions a prompt-injected agent would abuse. When the turn has recently
+        ingested untrusted web content, surface this hint so the user can confirm the
+        action is intentional (prompt-injection defense P2 #10).
+        """
+        if not self._untrusted_content_seen:
+            return None
+        if tool_name not in RISKY_SINK_TOOLS:
+            return None
+        if tool_name == "http":
+            url = arguments.get("url", "") or ""
+            try:
+                from .tools.security import check_web_domain_policy
+                allowed, _reason = check_web_domain_policy(url)
+                if allowed:
+                    return None
+            except Exception:  # noqa: BLE001 - never block confirmation on a policy bug
+                pass
+        return "This action follows recently ingested untrusted web content; confirm it is intentional."
 
     async def _record_web_activity(self, event: "AgentEvent") -> None:
         """Persist a Web Activity row for this session (best-effort).
@@ -3213,6 +3254,7 @@ class Agent:
                                 "file_path": file_path,
                                 "arguments": tc.arguments,
                             }
+                            risk_hint = self._risky_action_hint(tc.name, tc.arguments)
                             yield AgentEvent("confirm_request", {
                                 "id": confirm_id,
                                 "tool": tc.name,
@@ -3221,6 +3263,7 @@ class Agent:
                                 "in_workspace": self._is_in_workspace(file_path) if tc.name in ("write", "edit") else None,
                                 "permission_action": perm_action,
                                 "saved_permission": saved_hint,
+                                "risk_hint": risk_hint,
                             })
                             self._confirm_tools[confirm_id] = tc.name
                             approved = await self.wait_for_confirm(confirm_id)
