@@ -46,6 +46,7 @@ async def test_deep_fetch_skips_private_urls(monkeypatch):
     assert calls == ["https://public.example/a"]
     assert "## https://public.example/a" in out.output
     assert "public body" in out.output
+    assert "UNTRUSTED CONTENT" in out.output
     assert out.output.count("Skipped: URL targets a private or internal network") == 2
 
 
