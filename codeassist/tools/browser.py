@@ -39,7 +39,7 @@ from urllib.parse import urlsplit
 from .. import live_view
 from ..timeutil import local_now
 from . import Tool, ToolResult, live_config, tool_error
-from .security import WorkspaceViolationError, validate_path
+from .security import WorkspaceViolationError, check_web_domain_policy, validate_path
 from ..content_safety import wrap_untrusted_content
 
 log = logging.getLogger(__name__)
@@ -1306,6 +1306,12 @@ class BrowserTool(Tool):
         reason = validate_browser_url(url, cfg)
         if reason:
             return tool_error(f"URL rejected: {reason}")
+        allowed, policy_reason = check_web_domain_policy(url)
+        if not allowed:
+            return tool_error(
+                f"URL blocked by web domain policy: {policy_reason}. "
+                "Ask the user to approve this domain or add it to [tools].allowed_web_domains."
+            )
 
         page_state = session.get_page(tab) if tab else None
         if page_state is None and tab:

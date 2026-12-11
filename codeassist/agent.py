@@ -1673,7 +1673,7 @@ class Agent:
         # Outbound web domain governance: in confirm_new mode, prompt before
         # contacting an unapproved domain. The tool also enforces policy as a
         # hard backstop (e.g. allowlist mode, or if a call bypasses confirmation).
-        if tool_name in ("webfetch", "http", "screenshot", "websearch"):
+        if tool_name in ("webfetch", "http", "screenshot", "websearch", "browser"):
             try:
                 from urllib.parse import urlparse
                 from .tools.security import _domain_matches
@@ -1686,6 +1686,10 @@ class Agent:
                         # websearch itself goes to a configured engine; deep fetches validate
                         # per URL in-tool. Do not block generic search on domain policy.
                         urls = []
+                    elif tool_name == "browser":
+                        # Only gate navigation-like actions that carry a URL.
+                        if (arguments.get("action") or "open") in ("open", "wait_for") and arguments.get("url"):
+                            urls = [arguments.get("url")]
                     else:
                         u = arguments.get("url") or ""
                         if u:
