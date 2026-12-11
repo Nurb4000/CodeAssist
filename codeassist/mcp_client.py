@@ -886,6 +886,8 @@ class MCPClient:
 
     async def call_tool(self, tool_name: str, arguments: dict) -> str:
         """Call an MCP tool."""
+        from .content_safety import wrap_untrusted_content
+
         tool = self._tools.get(tool_name)
         if not tool:
             return f"Error: unknown MCP tool '{tool_name}'"
@@ -911,7 +913,13 @@ class MCPClient:
             log.exception("MCP tool call failed")
             return f"Error calling MCP tool '{tool_name}': {e}"
 
-        return self._content_to_text(data.get("result") or {})
+        body = self._content_to_text(data.get("result") or {})
+        return wrap_untrusted_content(
+            body,
+            source=f"mcp:{tool.server_name}",
+            origin=f"mcp://{tool.server_name}/{tool.name}",
+            content_type="mcp tool result",
+        )
 
     @staticmethod
     def _content_to_text(result: dict) -> str:
@@ -992,11 +1000,19 @@ class MCPClient:
         description = result.get("description")
         body = self._content_to_text(result)
         if description:
-            return f"{description}\n\n{body}".strip()
-        return body
+            body = f"{description}\n\n{body}".strip()
+        from .content_safety import wrap_untrusted_content
+        return wrap_untrusted_content(
+            body,
+            source=f"mcp:{server_name}",
+            origin=f"mcp://{server_name}/prompts/{prompt_name}",
+            content_type="mcp prompt",
+        )
 
     async def read_resource(self, server_name: str, uri: str) -> str:
         """Read a resource from an MCP server and render it as text."""
+        from .content_safety import wrap_untrusted_content
+
         if server_name not in self._clients:
             return f"Error: MCP server '{server_name}' not connected"
         try:
@@ -1029,8 +1045,15 @@ class MCPClient:
                     parts.append(f"[binary resource {item_uri} mime={mime}]")
                 else:
                     parts.append(jsonlib.dumps(item, default=str))
-            return "\n\n".join(p for p in parts if p)
-        return self._content_to_text(result)
+            body = "\n\n".join(p for p in parts if p)
+        else:
+            body = self._content_to_text(result)
+        return wrap_untrusted_content(
+            body,
+            source=f"mcp:{server_name}",
+            origin=uri,
+            content_type="mcp resource",
+        )
 
     def _get_server_url(self, server_name: str) -> str:
         """Get the URL for an MCP server (empty string for stdio transports)."""
