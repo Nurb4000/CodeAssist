@@ -49,6 +49,11 @@ websearch_engine = "duckduckgo"
 # webfetch/http/screenshot tools. Loopback, link-local (cloud metadata) and
 # reserved ranges stay blocked. Toggle live from Settings > Tools.
 allow_private = true
+
+# Outbound web domain policy for web tools/browser navigation.
+# "allow_all" (default), "allowlist", or "confirm_new".
+web_domain_policy = "allow_all"
+allowed_web_domains = []
 tool_output_max_tokens = 4000
 
 # Remote full VM for code tests (test_runner). config.toml is overwritten at boot

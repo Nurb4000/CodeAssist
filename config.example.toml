@@ -101,6 +101,13 @@ websearch_engine = "duckduckgo"
 # reserved ranges stay blocked. Toggle live from Settings > Tools.
 allow_private = true
 
+# Outbound web domain policy for webfetch/http/websearch deep fetch/screenshot/browser open.
+# "allow_all" = existing behavior (SSRF checks still apply). "allowlist" = block domains not listed.
+# "confirm_new" = require confirmation before first contact with an unapproved domain.
+web_domain_policy = "allow_all"
+# Domains/hosts allowed by policy (exact host or suffix like ".example.com").
+allowed_web_domains = []
+
 # Maximum tokens for tool output truncation
 tool_output_max_tokens = 4000
 

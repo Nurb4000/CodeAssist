@@ -450,5 +450,8 @@ def check_web_domain_policy(url: str, *, config=None) -> tuple[bool, str]:
     if policy == "allowlist":
         return False, f"domain '{hostname}' is not in [tools].allowed_web_domains"
     if policy == "confirm_new":
-        return False, f"domain '{hostname}' is not pre-approved for outbound web access"
+        # Confirmation is handled by the agent before tool execution. The tool
+        # does not hard-block here because there is no per-domain session approval
+        # store yet; allowlist mode is the hard enforcement option.
+        return True, ""
     return True, ""
