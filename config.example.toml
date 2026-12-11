@@ -264,6 +264,14 @@ paths = []
 # Disable automatic discovery of AGENTS.md / CLAUDE.md in workspace
 disable_project_config = false
 
+# Require remote (HTTP(S)) instruction URLs to appear in allowed_instruction_urls.
+# When true, only listed URLs are fetched as instructions; anything else is
+# skipped with a warning. This blocks poisoned/injected instruction URLs from
+# being pulled into the system prompt (defense against prompt injection).
+require_allowlist = false
+# Allowed remote instruction URLs (exact match or host/path suffix like "*.example.com").
+allowed_instruction_urls = []
+
 [permissions]
 # Tool permission mode. Normally property is managed from the admin Settings UI
 # (Settings > Permissions > Trust all tools); setting it here is the file-based

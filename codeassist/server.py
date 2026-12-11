@@ -1160,6 +1160,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         config_paths=cfg.instructions.paths,
         disable_project_config=cfg.instructions.disable_project_config,
         scope=cfg.instructions.scope,
+        allowlist=cfg.instructions.allowed_instruction_urls,
+        require_allowlist=cfg.instructions.require_allowlist,
     )
     # Label remote (fetched) sources as untrusted so a poisoned URL injected
     # verbatim into the system prompt is an instruction-injection vector, not a

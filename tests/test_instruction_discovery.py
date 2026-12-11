@@ -159,3 +159,138 @@ class TestGlobalInstructions:
         block = discoverer.get_instruction_block(loaded)
         assert "project policy" in block
         assert "global policy" in block
+
+
+class TestRemoteUrlAllowlist:
+    """Remote instruction URLs can be gated behind an allowlist (H3)."""
+
+    @pytest.mark.asyncio
+    async def test_require_allowlist_blocks_unlisted_url(self, monkeypatch, tmp_path):
+        """When require_allowlist is set, only listed URLs are fetched."""
+        import httpx
+
+        seen = []
+
+        class _Resp:
+            text = "trusted body"
+
+            def raise_for_status(self):
+                pass
+
+        async def fake_get(url, **kwargs):
+            seen.append(url)
+            return _Resp()
+
+        class _Client:
+            def __init__(self, timeout):
+                self.timeout = timeout
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                return await fake_get(url, **kwargs)
+
+        monkeypatch.setattr(instruction_discovery.httpx, "AsyncClient", _Client)
+        monkeypatch.setattr(instruction_discovery, "GLOBAL_CONFIG_DIR", tmp_path / "no-global")
+
+        disc = InstructionDiscoverer(
+            allowlist=["https://trusted.example/AGENTS.md"],
+            require_allowlist=True,
+        )
+        loaded = await disc.discover(
+            workspace=tmp_path,
+            config_paths=["https://evil.example/AGENTS.md", "https://trusted.example/AGENTS.md"],
+            disable_project_config=True,
+        )
+        # Only the allowed URL is fetched; the unlisted one is skipped.
+        assert seen == ["https://trusted.example/AGENTS.md"]
+        assert [s.path for s in loaded] == ["https://trusted.example/AGENTS.md"]
+
+    @pytest.mark.asyncio
+    async def test_require_allowlist_defaults_off(self, monkeypatch, tmp_path):
+        """Without require_allowlist, any http(s) URL may be fetched."""
+        import httpx
+
+        seen = []
+
+        class _Resp:
+            text = "body"
+
+            def raise_for_status(self):
+                pass
+
+        async def fake_get(url, **kwargs):
+            seen.append(url)
+            return _Resp()
+
+        class _Client:
+            def __init__(self, timeout):
+                self.timeout = timeout
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, **kwargs):
+                return await fake_get(url, **kwargs)
+
+        monkeypatch.setattr(instruction_discovery.httpx, "AsyncClient", _Client)
+        monkeypatch.setattr(instruction_discovery, "GLOBAL_CONFIG_DIR", tmp_path / "no-global")
+
+        disc = InstructionDiscoverer()
+        loaded = await disc.discover(
+            workspace=tmp_path,
+            config_paths=["https://any.example/AGENTS.md"],
+            disable_project_config=True,
+        )
+        assert seen == ["https://any.example/AGENTS.md"]
+        assert len(loaded) == 1
+
+
+class TestToFuChangeDetection:
+    """Local instruction files are hash-tracked so changes are detected (H3)."""
+
+    @pytest.mark.asyncio
+    async def test_changed_file_flagged_since_trust(self, monkeypatch, tmp_path):
+        """A file whose hash differs from the recorded one is flagged changed."""
+        monkeypatch.setattr(instruction_discovery, "TOFU_HASH_FILE", tmp_path / "hashes.json")
+        monkeypatch.setattr(instruction_discovery, "GLOBAL_CONFIG_DIR", tmp_path / "no-global")
+
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        agents = ws / "AGENTS.md"
+        agents.write_text("original instructions")
+
+        # First load records the hash.
+        disc = InstructionDiscoverer()
+        loaded = await disc.discover(workspace=ws, scope="workspace", disable_project_config=False)
+        assert len(loaded) == 1
+        assert not loaded[0].changed_since_trust
+
+        # File changes; second load detects the change.
+        agents.write_text("modified instructions with injected directive")
+        disc2 = InstructionDiscoverer()
+        loaded2 = await disc2.discover(workspace=ws, scope="workspace", disable_project_config=False)
+        assert loaded2[0].changed_since_trust is True
+        block = disc2.get_instruction_block(loaded2)
+        assert "CHANGED since first trust" in block
+
+    @pytest.mark.asyncio
+    async def test_changed_flag_surfaces_in_block(self, monkeypatch, tmp_path):
+        """The changed flag appears in the injected instruction block."""
+        monkeypatch.setattr(instruction_discovery, "TOFU_HASH_FILE", tmp_path / "hashes.json")
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "AGENTS.md").write_text("changed content")
+
+        disc = InstructionDiscoverer()
+        loaded = await disc.discover(workspace=ws, scope="workspace", disable_project_config=False)
+        loaded[0].changed_since_trust = True
+        block = disc.get_instruction_block(loaded)
+        assert "CHANGED since first trust" in block
