@@ -40,6 +40,7 @@ from .. import live_view
 from ..timeutil import local_now
 from . import Tool, ToolResult, live_config, tool_error
 from .security import WorkspaceViolationError, validate_path
+from ..content_safety import wrap_untrusted_content
 
 log = logging.getLogger(__name__)
 
@@ -1287,15 +1288,13 @@ class BrowserTool(Tool):
         _, network_delta = page_state.events_since(cursor)
         blocked = [e for e in network_delta if e.get("kind") == "blocked"]
         label = "blocked" if blocked else "ok"
-        return ToolResult(
-            output=(
-                f"**browser {action}** {label}{extra}\n"
-                + self._status_line(page_state)
-                + self._deltas(page_state, cursor)
-                + "\n" + snapshot
-            ),
-            error=bool(blocked),
+        body = (
+            f"**browser {action}** {label}{extra}\n"
+            + self._status_line(page_state)
+            + self._deltas(page_state, cursor)
+            + "\n" + snapshot
         )
+        return ToolResult(output=self._wrap(body, origin=page_state.page.url, content_type="browser action result (untrusted page content)"), error=bool(blocked))
 
     # -- action implementations ------------------------------------------------
 
@@ -1335,14 +1334,13 @@ class BrowserTool(Tool):
             await page_state.page.wait_for_timeout(250)
 
         snapshot = await self._snapshot_text(session, page_state, include_deltas=False)
-        return ToolResult(
-            output=(
-                "**browser open** ok\n"
-                + self._status_line(page_state)
-                + self._deltas(page_state, cursor)
-                + "\n" + snapshot
-            )
+        body = (
+            "**browser open** ok\n"
+            + self._status_line(page_state)
+            + self._deltas(page_state, cursor)
+            + "\n" + snapshot
         )
+        return ToolResult(output=self._wrap(body, origin=page_state.page.url, content_type="browser snapshot (untrusted page content)"))
 
     async def _snapshot(
         self, session: _SessionState, cfg: Any, tab: str | None
@@ -1389,13 +1387,12 @@ class BrowserTool(Tool):
                 session, page_state, cfg, "wait_for", ref, selector, exc, cursor,
                 detail=f"target: {ref or selector or text or url or 'script'}",
             )
-        return ToolResult(
-            output=(
-                f"**browser wait_for** ok\nMatched: {target}\n"
-                + self._status_line(page_state)
-                + self._deltas(page_state, cursor)
-            )
+        body = (
+            f"**browser wait_for** ok\nMatched: {target}\n"
+            + self._status_line(page_state)
+            + self._deltas(page_state, cursor)
         )
+        return ToolResult(output=self._wrap(body, origin=page_state.page.url, content_type="browser wait_for result (untrusted page content)"))
 
     async def _evaluate(
         self,
@@ -1422,12 +1419,11 @@ class BrowserTool(Tool):
             rendered = str(result)
         if len(rendered) > 8000:
             rendered = rendered[:8000] + "… (truncated)"
-        return ToolResult(
-            output=(
-                f"**browser evaluate** ok\nURL: {page_state.page.url}\n"
-                f"Result: {rendered}" + self._deltas(page_state, cursor)
-            )
+        body = (
+            f"**browser evaluate** ok\nURL: {page_state.page.url}\n"
+            f"Result: {rendered}" + self._deltas(page_state, cursor)
         )
+        return ToolResult(output=self._wrap(body, origin=page_state.page.url, content_type="browser evaluate result (untrusted page/JS output)"))
 
     async def _screenshot(
         self,
@@ -1589,6 +1585,14 @@ class BrowserTool(Tool):
             f"Title: {page_state.title}"
         )
 
+    def _wrap(self, text: str, *, origin: str | None = None, content_type: str = "browser output") -> str:
+        return wrap_untrusted_content(
+            text,
+            source="browser",
+            origin=origin,
+            content_type=content_type,
+        )
+
     async def _snapshot_text(
         self,
         session: _SessionState,
@@ -1708,7 +1712,7 @@ class BrowserTool(Tool):
             lines.append(f"[{entry['level']}] {entry['text']}{location}")
         if not entries:
             lines.append("(no console messages)")
-        return ToolResult(output="\n".join(lines))
+        return ToolResult(output=self._wrap("\n".join(lines), origin=page_state.page.url, content_type="browser console (untrusted page output)"))
 
     def _network(self, session: _SessionState, tab: str | None) -> ToolResult:
         page_state = session.get_page(tab)
@@ -1736,7 +1740,7 @@ class BrowserTool(Tool):
             )
         if not entries and not page_state.pending:
             lines.append("(no failed or pending requests)")
-        return ToolResult(output="\n".join(lines))
+        return ToolResult(output=self._wrap("\n".join(lines), origin=page_state.page.url, content_type="browser network events (untrusted page output)"))
 
     async def _action_failure(
         self,
@@ -1768,7 +1772,7 @@ class BrowserTool(Tool):
         lines.append(self._deltas(page_state, cursor))
         lines.append("")
         lines.append(snapshot)
-        return ToolResult(output="\n".join(lines), error=True)
+        return ToolResult(output=self._wrap("\n".join(lines), origin=page_state.page.url, content_type="browser failure (untrusted page content)"), error=True)
 
     async def _failure_screenshot(self, page_state: _PageState, cfg: Any) -> str:
         try:
