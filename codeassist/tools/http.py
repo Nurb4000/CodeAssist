@@ -119,6 +119,8 @@ class HTTPTool(Tool):
 
     def _format_response(self, response: httpx.Response) -> str:
         """Format HTTP response for display."""
+        from ..content_safety import extract_visible_text_from_html, wrap_untrusted_content
+
         lines = [
             f"**HTTP {response.status_code} {response.reason_phrase}**",
             f"URL: {response.url}",
@@ -131,16 +133,32 @@ class HTTPTool(Tool):
             for key, value in list(response.headers.items())[:10]:  # Limit headers
                 lines.append(f"  {key}: {value}")
 
-        # Add response body
         content_type = response.headers.get("content-type", "")
+        notices: list[str] = []
         if "json" in content_type:
             try:
                 json_data = response.json()
-                lines.append("\n**Response Body (JSON):**")
-                lines.append(json.dumps(json_data, indent=2)[:self.max_response_chars])
+                body = json.dumps(json_data, indent=2)
+                body_label = "JSON"
             except json.JSONDecodeError:
-                lines.append(f"\n**Response Body:**\n{response.text[:self.max_response_chars]}")
+                body = response.text
+                body_label = "text"
+        elif "text/html" in content_type:
+            body, notices = extract_visible_text_from_html(response.text)
+            body_label = "HTML (visible text extracted; hidden/comments removed)"
         else:
-            lines.append(f"\n**Response Body:**\n{response.text[:self.max_response_chars]}")
+            body = response.text
+            body_label = "text"
 
+        lines.append(
+            "\n**Response Body (untrusted data):**\n"
+            + wrap_untrusted_content(
+                body,
+                source="http",
+                origin=str(response.url),
+                content_type=f"{content_type or 'unknown'}; {body_label}",
+                notices=notices,
+                max_chars=self.max_response_chars,
+            )
+        )
         return "\n".join(lines)
