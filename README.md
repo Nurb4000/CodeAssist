@@ -191,6 +191,33 @@ dependencies reduce the attack surface. Optional integrations (remote test VM, e
 musicgen server, remote LLM) move data outside the local machine — review their config
 before enabling them.
 
+### Prompt-injection defenses
+
+Content fetched from the web, search results, HTTP responses, MCP tools/resources/prompts,
+and browser output is treated as **untrusted data**, not instructions: tool outputs are
+wrapped with an explicit untrusted-content boundary and origin metadata, and HTML is reduced
+to visible text (hidden/invisible HTML and comments are stripped, with suspicious-carrier
+notices). Remote instruction sources are labeled untrusted and project-instruction blocks are
+framed as context rather than authority.
+
+Additional controls:
+
+- **Web-domain egress policy** (`[tools].web_domain_policy`): `allow_all` (default),
+  `allowlist` (block domains not in `[tools].allowed_web_domains`), or `confirm_new` (prompt
+  before first contact with an unapproved domain). Applies to webfetch/http/websearch
+  deep-fetch/screenshot and browser navigation. SSRF checks still apply in every mode.
+- **Remote instruction URL allowlist** (`[instructions].require_allowlist` +
+  `[instructions].allowed_instruction_urls`): when enabled, only listed URLs are fetched as
+  instructions, so a poisoned instruction URL cannot be pulled into the system prompt.
+- **Instruction-file change detection**: local AGENTS.md/CLAUDE.md hashes are recorded on first
+  use and flagged if they change before being trusted again.
+- **Persistence gates**: `create_skill` requires confirmation; writes/edits to instruction/skill
+  files (AGENTS.md, CLAUDE.md, skill/command dirs) require confirmation even when workspace
+  writes are otherwise trusted.
+
+These are defense-in-depth measures — they reduce prompt-injection risk but do not eliminate it.
+Review fetched origins and confirmations before allowing actions that follow untrusted content.
+
 ## Requirements
 
 - Python 3.11+

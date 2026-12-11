@@ -218,6 +218,12 @@ class InstructionsConfig:
     # block so the model knows they may be authored by a third party rather than
     # being framed as authoritative "should be followed".
     label_remote: bool = True
+    # Require remote instruction URLs to appear in allowed_instruction_urls.
+    # When true, only http(s) URLs listed here are fetched as instructions;
+    # everything else is skipped with a warning (defense against poisoned URLs).
+    require_allowlist: bool = False
+    # Allowed remote instruction URLs (exact match or suffix on host/path).
+    allowed_instruction_urls: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -730,6 +736,8 @@ class Config:
                 disable_project_config=raw.get("instructions", {}).get("disable_project_config", False),
                 scope=raw.get("instructions", {}).get("scope", "workspace+parent"),
                 label_remote=raw.get("instructions", {}).get("label_remote", True),
+                require_allowlist=bool(raw.get("instructions", {}).get("require_allowlist", False)),
+                allowed_instruction_urls=list(raw.get("instructions", {}).get("allowed_instruction_urls", []) or []),
             ),
             compaction=CompactionConfig(
                 enabled=raw.get("compaction", {}).get("enabled", True),
