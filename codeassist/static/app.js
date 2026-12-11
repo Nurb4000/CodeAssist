@@ -2887,9 +2887,14 @@ function showConfirmDialog(confirmId, toolName, args, inWorkspace) {
         `;
     }
 
+    const riskHtml = riskHint
+        ? `<div class="confirm-risk" role="alert">${escapeHtml(riskHint)}</div>`
+        : '';
+
     div.innerHTML = `
         <div class="confirm-title" id="confirm-dialog-title-${confirmId}">Agent wants to use ${escapeHtml(toolName)}</div>
         <div class="confirm-details">${escapeHtml(argsStr)}</div>
+        ${riskHtml}
         ${trustHtml ? `<div class="trust-options">${trustHtml}</div>` : ''}
         <div class="confirm-actions">
             <button class="confirm-btn approve">Allow</button>
@@ -3840,7 +3845,7 @@ function connectWS() {
             showQuestionDialog(data.id, data);
         } else if (data.type === 'confirm_request') {
             hideProgress();
-            showConfirmDialog(data.id, data.tool, data.arguments, data.in_workspace);
+            showConfirmDialog(data.id, data.tool, data.arguments, data.in_workspace, data.risk_hint);
         } else if (data.type === 'automation_result') {
             showAutomationResult(data);
         } else if (data.type === 'pty_output') {
