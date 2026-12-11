@@ -158,3 +158,15 @@ cross-machine comparisons are unaffected. On a host without `/etc/localtime`
 - [User guide](user-guide.md) — day-to-day UI walkthrough
 - [Knowledge Base](knowledge-base.md) — persistence, search and APIs
 - [Architecture notes](architecture/design.md) and [testing guide](../tests/README.md)
+
+## Web/content security hardening
+
+CodeAssist treats content fetched from the web, browser, search results, HTTP responses, and MCP tools/resources/prompts as **untrusted data** (not instructions). Tool outputs are wrapped with an explicit untrusted-content boundary and origin metadata.
+
+- `webfetch`/`http`/`websearch` deep-fetch: HTML is reduced to visible text; hidden/invisible HTML and comments are removed, and suspicious hidden prompt-injection-like patterns are reported as notices.
+- `browser`: page snapshots, console/network output, and JS evaluation results are labeled as untrusted page content.
+- MCP: tool/resource/prompt results are labeled as untrusted MCP content.
+- Instruction files: remote instruction sources are labeled untrusted. Project instruction files (e.g. `AGENTS.md`) are treated as project context but do not override system/safety/user instructions.
+- Persistence gates: `create_skill` requires confirmation; writes/edits to instruction/skill files (e.g. `AGENTS.md`, `CLAUDE.md`, `runtime/skills/`, `.codeassist/skills/`, `.claude/commands/`) require confirmation even when workspace writes are otherwise trusted.
+
+This is defense-in-depth, not a complete prompt-injection solution. Review fetched origins and confirmations before allowing actions that follow untrusted content.
