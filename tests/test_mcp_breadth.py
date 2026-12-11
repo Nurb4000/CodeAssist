@@ -103,8 +103,9 @@ async def test_stdio_server_connects_discovers_and_calls():
         assert client._urls["fake"] == "", "stdio servers have no HTTP URL"
 
         output = await client.call_tool("mcp_fake_ping", {"value": 7})
-        assert output.startswith("pong:")
+        assert "pong:" in output
         assert '"value": 7' in output
+        assert "UNTRUSTED CONTENT" in output
         assert config["command"] == sys.executable  # config was not rewritten
     finally:
         await client.close()
@@ -144,7 +145,9 @@ async def test_oauth_token_is_fetched_per_request_and_never_exposed(monkeypatch)
         http_client = FakeHTTPX.instances[0]
         assert http_client.headers["Authorization"].startswith("Bearer token-")
         assert len(issued) > 1, "token must be refreshed on later requests too"
-        assert await client.call_tool("mcp_remote_echo", {}) == "ok"
+        out = await client.call_tool("mcp_remote_echo", {})
+        assert "ok" in out
+        assert "UNTRUSTED CONTENT" in out
 
         status = client.get_status()[0]
         assert status["oauth_provider"] == "github"
@@ -511,7 +514,8 @@ async def test_websocket_server_connects_discovers_and_calls(monkeypatch):
         assert status["transport"] == "websocket"
         assert status["connected"] is True
         output = await client.call_tool("mcp_demo_ping", {})
-        assert output == "ws-pong"
+        assert "ws-pong" in output
+        assert "UNTRUSTED CONTENT" in output
         assert any(m.get("method") == "tools/call" for m in sent)
     finally:
         await client.close()

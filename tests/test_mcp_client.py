@@ -40,7 +40,10 @@ async def test_success_response_returns_text_content():
         {"result": {"content": [{"type": "text", "text": "ok"}]}},
     )
 
-    assert await client.call_tool(tool_name, {}) == "ok"
+    out = await client.call_tool(tool_name, {})
+    assert "UNTRUSTED CONTENT" in out
+    assert "Source: mcp:foo" in out
+    assert "<untrusted_content>\nok\n</untrusted_content>" in out
 
 
 @pytest.mark.asyncio
@@ -124,6 +127,9 @@ async def test_mcp_prefix_stripped_only_once():
 
     client._clients[server] = types.SimpleNamespace(post=fake_post)
 
-    assert await client.call_tool(tool_name, {}) == "ok"
+    out = await client.call_tool(tool_name, {})
+    assert "UNTRUSTED CONTENT" in out
+    assert "Source: mcp:foo" in out
+    assert "<untrusted_content>\nok\n</untrusted_content>" in out
     # Only the leading ``mcp_foo_`` is removed; the inner occurrence stays.
     assert captured["name"] == "mcp_foo_bar"
