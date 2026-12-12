@@ -2831,7 +2831,7 @@ function showQuestionDialog(questionId, data) {
     };
 }
 
-function showConfirmDialog(confirmId, toolName, args, inWorkspace) {
+function showConfirmDialog(confirmId, toolName, args, inWorkspace, riskHint) {
     const div = document.createElement('div');
     div.className = 'confirm-dialog';
     div.id = `confirm-${confirmId}`;
