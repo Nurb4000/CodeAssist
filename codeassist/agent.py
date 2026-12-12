@@ -217,6 +217,32 @@ def _expand_substitutions(command: str) -> tuple[list[str], bool]:
     return segments, too_deep
 
 
+# Git options that consume the following token as their value (e.g. `-C <dir>`,
+# `--git-dir <path>`). Used by ``_git_subcommand`` so a flag-prefixed read-only
+# command is not misclassified: ``git -C /workspace status`` has its subcommand
+# at index 2, and the old ``parts[1]`` read the flag instead.
+_GIT_OPTIONS_TAKE_VALUE = {"-C", "-c", "--config", "--git-dir", "--work-tree"}
+
+
+def _git_subcommand(parts: list[str]) -> str:
+    """Return git's subcommand, skipping leading options such as `-C <dir>`.
+
+    ``git -C /workspace status`` has the subcommand at index 2, not 1, so the
+    previous check (which read ``parts[1]``) misclassified every flag-prefixed
+    read-only git command as ``unknown``/destructive and forced a confirmation.
+    """
+    i = 1  # parts[0] is "git"
+    while i < len(parts):
+        tok = parts[i]
+        if tok in _GIT_OPTIONS_TAKE_VALUE:
+            i += 2  # skip the flag and its argument
+        elif tok.startswith("-"):
+            i += 1  # value-less flag, or an --opt=value single token
+        else:
+            return tok  # first non-option token is the subcommand
+    return ""
+
+
 def _classify_shell_risk(command: str) -> str:
     """Classify a shell command's risk level.
 
@@ -272,7 +298,7 @@ def _classify_shell_risk(command: str) -> str:
             continue
         # Git subcommands that are read-only
         if seg_base == "git":
-            subcmd = seg_parts[1] if len(seg_parts) > 1 else ""
+            subcmd = _git_subcommand(seg_parts)
             readonly_git = {"diff", "status", "log", "show", "branch", "tag",
                             "describe", "rev-parse", "ls-files", "ls-tree",
                             "blame", "shortlog", "whatchanged"}

@@ -207,6 +207,21 @@ class TestClassifyShellRisk:
         assert _classify_shell_risk("git diff --cached") == "readonly"
         assert _classify_shell_risk("git blame file.py") == "readonly"
 
+    def test_git_with_path_option_is_readonly(self):
+        """Regression: `git -C <dir> <subcommand>` put the subcommand at index 2,
+        but only index 1 was inspected, so every flag-prefixed read-only git
+        command was misclassified as requiring confirmation."""
+        assert _classify_shell_risk("git -C /workspace status") == "readonly"
+        assert _classify_shell_risk("git -C /workspace diff") == "readonly"
+        assert _classify_shell_risk("git -C /workspace log --oneline -5") == "readonly"
+        assert _classify_shell_risk("git --git-dir=/x/.git status") == "readonly"
+        assert _classify_shell_risk("git --git-dir /x/.git diff") == "readonly"
+        assert _classify_shell_risk("git -c core.pager=cat status") == "readonly"
+        # A real file redirect still wins over readonly, even with the option.
+        assert _classify_shell_risk("git -C /workspace status > out.txt") == "destructive"
+        # No subcommand after the option is not readonly (needs confirmation).
+        assert _classify_shell_risk("git -C /workspace") == "unknown"
+
     def test_semicolon_chain(self):
         assert _classify_shell_risk("ls; rm -rf /") == "destructive"
         assert _classify_shell_risk("ls; cat file") == "readonly"
