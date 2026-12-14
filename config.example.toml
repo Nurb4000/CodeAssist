@@ -88,6 +88,7 @@ max_output_chars = 20000
 
 # Maximum output size for webfetch (characters)
 webfetch_max_chars = 30000
+webfetch_timeout_seconds = 30
 
 # Maximum output size for websearch (characters)
 websearch_max_chars = 30000

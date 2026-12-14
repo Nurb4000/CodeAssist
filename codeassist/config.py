@@ -85,6 +85,7 @@ class ToolConfig:
     shell_timeout: int = 120
     max_output_chars: int = 20000
     webfetch_max_chars: int = 30000
+    webfetch_timeout_seconds: int = 30
     websearch_max_chars: int = 30000
     websearch_engine: str = "duckduckgo"
     # Permit RFC 1918 private/LAN ranges (10/8, 172.16/12, 192.168/16) for the
@@ -677,6 +678,7 @@ class Config:
                 shell_timeout=tools_raw.get("shell_timeout", 120),
                 max_output_chars=tools_raw.get("max_output_chars", 20000),
                 webfetch_max_chars=tools_raw.get("webfetch_max_chars", 30000),
+                webfetch_timeout_seconds=tools_raw.get("webfetch_timeout_seconds", 30),
                 websearch_max_chars=tools_raw.get("websearch_max_chars", 30000),
                 websearch_engine=tools_raw.get("websearch_engine", "duckduckgo"),
                 tool_output_max_tokens=tools_raw.get("tool_output_max_tokens", 2000),

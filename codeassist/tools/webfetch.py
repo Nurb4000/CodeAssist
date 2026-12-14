@@ -2,12 +2,13 @@ from pathlib import Path
 
 import httpx
 
-from . import Tool, ToolResult
+from . import Tool, ToolResult, live_config
 from .security import _PinnedHTTPTransport, check_web_domain_policy, validate_url
 
 # Shared client reused across calls to avoid per-request TCP overhead.
 # Lazy-initialized on first use; connection pool handles concurrency.
 _fetch_client: httpx.AsyncClient | None = None
+_fetch_client_timeout: int | None = None
 
 
 async def _redirect_hook(response: httpx.Response) -> None:
@@ -27,11 +28,14 @@ async def _redirect_hook(response: httpx.Response) -> None:
         )
 
 
-def _get_fetch_client() -> httpx.AsyncClient:
-    global _fetch_client
-    if _fetch_client is None:
+def _get_fetch_client(timeout_seconds: int = 30) -> httpx.AsyncClient:
+    """Return a shared client, recreating it if the configured timeout changed."""
+    global _fetch_client, _fetch_client_timeout
+    timeout_seconds = max(1, int(timeout_seconds))
+    if _fetch_client is None or _fetch_client_timeout != timeout_seconds:
+        old = _fetch_client
         _fetch_client = httpx.AsyncClient(
-            timeout=30,
+            timeout=timeout_seconds,
             follow_redirects=True,
             event_hooks={"response": [_redirect_hook]},
             # Pin validated IPs at connect time so the pool's connect-time DNS
@@ -39,6 +43,19 @@ def _get_fetch_client() -> httpx.AsyncClient:
             # hop-by-hop redirects.
             transport=_PinnedHTTPTransport(),
         )
+        _fetch_client_timeout = timeout_seconds
+        # Best-effort close of the previous client (if any). It may be tied to a
+        # different/closed event loop in tests; ignore close errors.
+        if old is not None:
+            try:
+                import asyncio
+                try:
+                    loop = asyncio.get_running_loop()
+                    loop.create_task(old.aclose())
+                except RuntimeError:
+                    pass
+            except Exception:
+                pass
     return _fetch_client
 
 
@@ -80,7 +97,8 @@ class WebFetchTool(Tool):
             )
 
         try:
-            client = _get_fetch_client()
+            timeout_seconds = getattr(live_config().tools, "webfetch_timeout_seconds", 30)
+            client = _get_fetch_client(timeout_seconds)
             response = await client.get(url, headers={"User-Agent": "CodeAssist/1.0"})
             response.raise_for_status()
         except httpx.TimeoutException:
@@ -97,13 +115,14 @@ class WebFetchTool(Tool):
         else:
             text = response.text
 
+        max_chars = int(getattr(live_config().tools, "webfetch_max_chars", self.max_chars) or self.max_chars)
         wrapped = wrap_untrusted_content(
             text,
             source="webfetch",
             origin=str(response.url),
             content_type=content_type or "unknown",
             notices=notices,
-            max_chars=self.max_chars,
+            max_chars=max_chars,
         )
         return ToolResult(output=wrapped)
 
