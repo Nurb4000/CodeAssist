@@ -210,7 +210,10 @@ class MusicGenTool(Tool):
         full = base_url + wav_url if wav_url.startswith("/") else wav_url
         out = out_dir / "output.wav"
         try:
-            async with httpx.AsyncClient(timeout=60) as dl:
+            cfg = live_config()
+            mg = getattr(cfg, "musicgen", None)
+            dl_timeout = float(getattr(mg, "download_timeout_seconds", 120) if mg else 120)
+            async with httpx.AsyncClient(timeout=dl_timeout) as dl:
                 wresp = await dl.get(full)
                 wresp.raise_for_status()
                 out_dir.mkdir(parents=True, exist_ok=True)

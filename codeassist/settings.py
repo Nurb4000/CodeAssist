@@ -206,6 +206,9 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
     {"key": "musicgen.timeout_seconds", "section": "musicgen", "field": "timeout_seconds", "type": "int",
      "label": "MusicGen timeout (s)", "description": "Seconds to wait for a musicgen generation before aborting (default 900).",
      "group": "MusicGen", "restart_required": False},
+    {"key": "musicgen.download_timeout_seconds", "section": "musicgen", "field": "download_timeout_seconds", "type": "int",
+     "label": "MusicGen download timeout (s)", "description": "Seconds to wait when downloading the generated WAV from the musicgen server (default 120).",
+     "group": "MusicGen", "restart_required": False},
 
     # --- Cost / session budget ---
     # Governs the §15.100 budget rollover: at warning_threshold_pct of
@@ -349,6 +352,8 @@ _CONSTRAINTS: dict[str, dict] = {
     "tools.webfetch_max_chars": {"min": 1},
     "tools.webfetch_timeout_seconds": {"min": 1, "max": 300},
     "musicgen.port": {"min": 1, "max": 65535},
+    "musicgen.timeout_seconds": {"min": 1},
+    "musicgen.download_timeout_seconds": {"min": 1, "max": 3600},
 }
 for _spec in SETTINGS_CATALOG:
     _spec.update(_CONSTRAINTS.get(_spec["key"], {}))

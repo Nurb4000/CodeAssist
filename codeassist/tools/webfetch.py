@@ -28,9 +28,14 @@ async def _redirect_hook(response: httpx.Response) -> None:
         )
 
 
-def _get_fetch_client(timeout_seconds: int = 30) -> httpx.AsyncClient:
+def _get_fetch_client(timeout_seconds: int | None = None) -> httpx.AsyncClient:
     """Return a shared client, recreating it if the configured timeout changed."""
     global _fetch_client, _fetch_client_timeout
+    if timeout_seconds is None:
+        try:
+            timeout_seconds = int(getattr(live_config().tools, "webfetch_timeout_seconds", 30) or 30)
+        except Exception:
+            timeout_seconds = 30
     timeout_seconds = max(1, int(timeout_seconds))
     if _fetch_client is None or _fetch_client_timeout != timeout_seconds:
         old = _fetch_client

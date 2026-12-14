@@ -348,6 +348,7 @@ class MusicGenConfig:
     host: str = "localhost"
     port: int = 3000
     timeout_seconds: int = 900
+    download_timeout_seconds: int = 120
 
 
 @dataclass
@@ -758,6 +759,7 @@ class Config:
                 host=raw.get("musicgen", {}).get("host", "localhost"),
                 port=raw.get("musicgen", {}).get("port", 3000),
                 timeout_seconds=raw.get("musicgen", {}).get("timeout_seconds", 900),
+                download_timeout_seconds=raw.get("musicgen", {}).get("download_timeout_seconds", 120),
             ),
             browser=_browser_config(raw.get("browser", {})),
             cost=BudgetConfig(
