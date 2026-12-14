@@ -37,7 +37,7 @@ async def test_webfetch_wraps_html_as_untrusted_and_strips_hidden(monkeypatch):
     """
     client = _Client(_Resp(html))
     monkeypatch.setattr("codeassist.tools.webfetch.validate_url", lambda url: True)
-    monkeypatch.setattr("codeassist.tools.webfetch._get_fetch_client", lambda: client)
+    monkeypatch.setattr("codeassist.tools.webfetch._get_fetch_client", lambda timeout_seconds=30: client)
 
     tool = WebFetchTool()
     result = await tool.execute("https://example.com/page")
@@ -60,3 +60,35 @@ async def test_webfetch_blocks_private_url(monkeypatch):
     result = await tool.execute("http://127.0.0.1/admin")
     assert result.error is True
     assert "private or internal network" in result.output
+
+
+@pytest.mark.asyncio
+async def test_webfetch_uses_live_config_max_chars_and_timeout(monkeypatch):
+    html = "<html><body><p>" + ("x" * 500) + "</p></body></html>"
+    client = _Client(_Resp(html))
+    monkeypatch.setattr("codeassist.tools.webfetch.validate_url", lambda url: True)
+
+    captured = {}
+
+    def fake_get_client(timeout_seconds=30):
+        captured["timeout"] = timeout_seconds
+        return client
+
+    monkeypatch.setattr("codeassist.tools.webfetch._get_fetch_client", fake_get_client)
+
+    class _Tools:
+        webfetch_max_chars = 80
+        webfetch_timeout_seconds = 12
+
+    class _Cfg:
+        tools = _Tools()
+
+    monkeypatch.setattr("codeassist.tools.webfetch.live_config", lambda: _Cfg())
+
+    tool = WebFetchTool()
+    result = await tool.execute("https://example.com/page")
+
+    assert result.error is False
+    assert captured["timeout"] == 12
+    # wrapped content should be truncated to the configured max_chars
+    assert "truncated" in result.output.lower() or len(result.output) < 300

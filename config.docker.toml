@@ -43,6 +43,7 @@ default_agent = "default"
 shell_timeout = 120
 max_output_chars = 20000
 webfetch_max_chars = 30000
+webfetch_timeout_seconds = 30
 websearch_max_chars = 30000
 websearch_engine = "duckduckgo"
 # Allow RFC 1918 private/LAN ranges (10/8, 172.16/12, 192.168/16) for the

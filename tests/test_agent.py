@@ -2458,6 +2458,61 @@ class TestLoopDetector:
             reason = detector.note_tool_calls(self._read({"path": "/tmp/a.py"}))
         assert reason is None
 
+    def test_repeated_http_poll_is_not_flagged_as_loop_until_cap(self):
+        """Regressive monitoring: polling the same endpoint repeatedly is
+        legitimate (waiting on any external job), not a reasoning loop."""
+        detector = _LoopDetector()
+        # 11 identical status polls should be allowed (cap is 12).
+        for i in range(11):
+            reason = detector.note_tool_calls([
+                ToolCall(id=f"c{i}", name="webfetch", arguments={"url": "http://svc/status"})
+            ])
+            assert reason is None
+        # 12th hits the polling cap with a poll-specific message.
+        reason = detector.note_tool_calls([
+            ToolCall(id="c12", name="webfetch", arguments={"url": "http://svc/status"})
+        ])
+        assert reason is not None
+        assert "polled `webfetch` for status 12 times in a row" in reason
+        assert "Stop polling" in reason
+
+    def test_repeated_http_poll_with_slightly_different_args_still_counts_as_poll(self):
+        detector = _LoopDetector()
+        for i in range(12):
+            reason = detector.note_tool_calls([
+                ToolCall(id=f"c{i}", name="http", arguments={"url": f"http://svc/status?tick={i}"})
+            ])
+        # Near-identical args (same endpoint, only tick changes) count as same poll.
+        assert reason is not None
+        assert "polled `http`" in reason
+
+    def test_shell_status_poll_gets_poll_cap(self):
+        """Shell commands are only treated as polling when they look like a
+        status/progress check (to avoid masking real broken-command loops)."""
+        detector = _LoopDetector()
+        for i in range(12):
+            reason = detector.note_tool_calls([
+                ToolCall(id=f"c{i}", name="shell", arguments={"command": "curl -s http://svc/api/job/123/status"})
+            ])
+        assert reason is not None
+        assert "polled `shell`" in reason
+
+    def test_shell_without_status_hint_still_trips_normal_loop_cap(self):
+        detector = _LoopDetector()
+        for i in range(4):
+            reason = detector.note_tool_calls([
+                ToolCall(id=f"c{i}", name="shell", arguments={"command": "python run.py --do-thing"})
+            ])
+        assert reason == "called `shell` 4 times in a row with nearly the same arguments"
+
+    def test_non_poll_tool_still_trips_at_normal_cap(self):
+        detector = _LoopDetector()
+        for i in range(4):
+            reason = detector.note_tool_calls([
+                ToolCall(id=f"c{i}", name="read", arguments={"path": "/tmp/a.py"})
+            ])
+        assert reason == "called `read` 4 times in a row with nearly the same arguments"
+
     def test_an_answer_repeated_is_a_loop(self):
         detector = _LoopDetector()
         answer = "The bug is in the retry loop in client.py, line 42."

@@ -101,6 +101,12 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
     {"key": "tools.max_output_chars", "section": "tools", "field": "max_output_chars", "type": "int",
      "label": "Max output chars", "description": "Truncation limit for tool output.",
      "group": "Tools", "restart_required": False},
+    {"key": "tools.webfetch_max_chars", "section": "tools", "field": "webfetch_max_chars", "type": "int",
+     "label": "Web fetch max chars", "description": "Max characters returned by the webfetch tool (fetched page content is truncated to this).",
+     "group": "Tools", "restart_required": False},
+    {"key": "tools.webfetch_timeout_seconds", "section": "tools", "field": "webfetch_timeout_seconds", "type": "int",
+     "label": "Web fetch timeout (s)", "description": "Timeout in seconds for webfetch/HTTP fetch requests.",
+     "group": "Tools", "restart_required": False},
     {"key": "tools.tool_output_max_tokens", "section": "tools", "field": "tool_output_max_tokens", "type": "int",
      "label": "Tool output tokens in context", "description": "Max tokens of each tool result kept in the conversation. Lower keeps the model focused (less wandering); raise for large outputs you need to see fully.",
      "group": "Tools", "restart_required": False},
@@ -340,6 +346,8 @@ _CONSTRAINTS: dict[str, dict] = {
     "tools.shell_timeout": {"min": 1},
     "tools.max_output_chars": {"min": 1},
     "tools.tool_output_max_tokens": {"min": 1},
+    "tools.webfetch_max_chars": {"min": 1},
+    "tools.webfetch_timeout_seconds": {"min": 1, "max": 300},
     "musicgen.port": {"min": 1, "max": 65535},
 }
 for _spec in SETTINGS_CATALOG:
