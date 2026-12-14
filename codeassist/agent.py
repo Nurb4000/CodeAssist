@@ -569,13 +569,18 @@ def _restates(previous: str, candidate: str) -> bool:
 # running is not making progress, and nothing else in the loop would notice.
 _MAX_TOOL_LOOP = 4
 
-# Status/progress polling (e.g. checking a long-running generation/job) looks
-# like a loop (same tool, near-identical args) but is legitimate. We allow a
-# higher streak for calls that are clearly read-only status checks, while still
-# bounding them so a truly stuck poll can't run forever.
+# Status/progress polling (e.g. checking a long-running generation/job, build,
+# deploy, download, or any external task) looks like a loop (same tool,
+# near-identical args) but is legitimate. We allow a higher streak for read-only
+# monitoring calls, while still bounding them so a truly stuck poll can't run
+# forever. This is intentionally generic (not task-specific).
 _MAX_POLL_TOOL_LOOP = 12
+# Shell-like tools need a status/progress hint so we don't mask real loops
+# (e.g. re-running the same broken command). Pure read-only HTTP fetch tools are
+# treated as polling generically.
+_SHELL_POLL_TOOLS = frozenset({"shell", "bash", "cmd", "powershell"})
 _POLL_TOOLS = frozenset({"http", "webfetch", "shell", "bash", "cmd", "powershell"})
-_POLL_ARG_HINTS = ("status", "progress", "poll", "queue", "job", "state", "health", "running", "pending")
+_POLL_ARG_HINTS = ("status", "progress", "poll", "queue", "job", "state", "health", "running", "pending", "check")
 
 # How much of the previous call's arguments must reappear for two calls to
 # count as the same call asked again. High on purpose: the failure mode is a
@@ -769,8 +774,17 @@ class _LoopDetector:
             # Allow a longer streak for read-only status/progress polling (same
             # endpoint/command checked repeatedly while waiting on an external
             # job). This is not a reasoning loop; the cap is just a safety bound.
+            # HTTP/webfetch are inherently read-only, so repeated identical calls
+            # are treated as polling generically (covers any monitoring task).
+            # Shell commands require status/progress hints to avoid masking real
+            # loops where a shell command is repeated with no progress.
             arg_text = json.dumps(tc.arguments, sort_keys=True, default=str).lower()
-            is_poll = tc.name in _POLL_TOOLS and any(h in arg_text for h in _POLL_ARG_HINTS)
+            if tc.name in ("http", "webfetch"):
+                is_poll = True
+            elif tc.name in _POLL_TOOLS:
+                is_poll = any(h in arg_text for h in _POLL_ARG_HINTS)
+            else:
+                is_poll = False
             limit = _MAX_POLL_TOOL_LOOP if is_poll else _MAX_TOOL_LOOP
             if self._tool_streak >= limit:
                 if is_poll:
