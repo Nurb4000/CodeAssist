@@ -45,10 +45,25 @@ def _write(directory: Path, name: str, content) -> None:
 class MusicGenTool(Tool):
     name = "musicgen"
     description = (
-        "Generate audio with the external musicgen (ACE-Step) synthesis server. "
-        "Sends a song prompt and structured payload to the musicgen /api/generate "
-        "endpoint, then saves the prompt, JSON payload, and generated WAV(s) under "
-        f"<workspace>/music_generations/. Reference: {MUSICGEN_REFERENCE}"
+        "Generate music/audio via the local musicgen (ACE-Step) synthesis server. "
+        "This is the ONLY correct way to generate music in this environment — do NOT browse GitHub, "
+        "do NOT call external musicgen URLs manually, and do NOT guess file locations.\n\n"
+        "What it does: POSTs {prompt, params, src_audio?, ref_audio?} to the configured musicgen "
+        "/api/generate endpoint, downloads the resulting WAV, and saves everything locally.\n\n"
+        "Outputs (all local, under the workspace):\n"
+        "- <workspace>/music_generations/<timestamp>/prompt.txt\n"
+        "- <workspace>/music_generations/<timestamp>/payload.json\n"
+        "- <workspace>/music_generations/<timestamp>/output.wav  (the generated audio)\n"
+        "- <workspace>/music_generations/<timestamp>/meta.json\n"
+        "For batch_size > 1 each variant goes in item_<n>/ with its own output.wav.\n\n"
+        "The tool result JSON includes `wav_saved` (absolute local path to the WAV) and `dir`. "
+        "Use `wav_saved` when you need to reference/play/move the generated file — do not guess paths.\n\n"
+        "Required args: prompt (string), payload (object). "
+        "payload should follow the ACE-Step schema (task_type, caption, lyrics, bpm, duration, keyscale, timesignature, "
+        "vocal_language, seed, etc.). See the `music` skill for how to craft caption/lyrics/metadata.\n"
+        "Optional: src_audio/ref_audio are WORKSPACE-RELATIVE or absolute paths to existing local WAV files "
+        "(used for cover/repaint/lego/extract/complete tasks). batch_size generates N variants with different seeds. "
+        "host/port override the configured server only when explicitly needed."
     )
     parameters = {  # noqa: RUF012
         "type": "object",
@@ -135,7 +150,7 @@ class MusicGenTool(Tool):
 
                 if data.get("status") == "success":
                     wav_url = data.get("wav_url", "")
-                    wav_path = await self._download_wav(base_url, wav_url)
+                    wav_path = await self._download_wav(base_url, wav_url, out_dir)
                     _write(out_dir, "prompt.txt", prompt)
                     _write(out_dir, "payload.json", item_payload)
                     wav_bytes = wav_path.stat().st_size if wav_path and wav_path.exists() else None
@@ -148,9 +163,14 @@ class MusicGenTool(Tool):
                         "wav_bytes": wav_bytes,
                     }
                     _write(out_dir, "meta.json", meta)
-                    results.append({"index": i + 1, "status": "success",
-                                    "base_filename": data.get("base_filename"),
-                                    "wav_bytes": wav_bytes, "dir": str(out_dir)})
+                    results.append({
+                        "index": i + 1,
+                        "status": "success",
+                        "base_filename": data.get("base_filename"),
+                        "wav_saved": str(wav_path) if wav_path and wav_path.exists() else None,
+                        "wav_bytes": wav_bytes,
+                        "dir": str(out_dir),
+                    })
                 else:
                     _write(out_dir, "prompt.txt", prompt)
                     _write(out_dir, "payload.json", item_payload)
@@ -183,20 +203,19 @@ class MusicGenTool(Tool):
             return None
         return {"filename": p.name, "b64": base64.b64encode(p.read_bytes()).decode("ascii")}
 
-    async def _download_wav(self, base_url: str, wav_url: str) -> Path | None:
+    async def _download_wav(self, base_url: str, wav_url: str, out_dir: Path) -> Path | None:
+        """Download the generated WAV into out_dir/output.wav. Returns the local path or None."""
         if not wav_url:
             return None
         full = base_url + wav_url if wav_url.startswith("/") else wav_url
-        out = None
+        out = out_dir / "output.wav"
         try:
             async with httpx.AsyncClient(timeout=60) as dl:
                 wresp = await dl.get(full)
                 wresp.raise_for_status()
-                stamp = local_now().strftime("%Y%m%d_%H%M%S")
-                out = Path(self.workspace) / "music_generations" / stamp / "output.wav"
-                out.parent.mkdir(parents=True, exist_ok=True)
+                out_dir.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(wresp.content)
                 return out
         except httpx.HTTPError as e:
             log.warning("musicgen: WAV download failed: %s", e)
-            return out
+            return None

@@ -569,6 +569,14 @@ def _restates(previous: str, candidate: str) -> bool:
 # running is not making progress, and nothing else in the loop would notice.
 _MAX_TOOL_LOOP = 4
 
+# Status/progress polling (e.g. checking a long-running generation/job) looks
+# like a loop (same tool, near-identical args) but is legitimate. We allow a
+# higher streak for calls that are clearly read-only status checks, while still
+# bounding them so a truly stuck poll can't run forever.
+_MAX_POLL_TOOL_LOOP = 12
+_POLL_TOOLS = frozenset({"http", "webfetch", "shell", "bash", "cmd", "powershell"})
+_POLL_ARG_HINTS = ("status", "progress", "poll", "queue", "job", "state", "health", "running", "pending")
+
 # How much of the previous call's arguments must reappear for two calls to
 # count as the same call asked again. High on purpose: the failure mode is a
 # model nudging a path or a search pattern by a character, so no two arguments
@@ -757,7 +765,20 @@ class _LoopDetector:
                 self._tool_name = tc.name
                 self._tool_streak = 1
             self._tool_tokens = tokens
-            if self._tool_streak >= _MAX_TOOL_LOOP:
+
+            # Allow a longer streak for read-only status/progress polling (same
+            # endpoint/command checked repeatedly while waiting on an external
+            # job). This is not a reasoning loop; the cap is just a safety bound.
+            arg_text = json.dumps(tc.arguments, sort_keys=True, default=str).lower()
+            is_poll = tc.name in _POLL_TOOLS and any(h in arg_text for h in _POLL_ARG_HINTS)
+            limit = _MAX_POLL_TOOL_LOOP if is_poll else _MAX_TOOL_LOOP
+            if self._tool_streak >= limit:
+                if is_poll:
+                    return (
+                        f"polled `{tc.name}` for status {self._tool_streak} times in a row with "
+                        "nearly the same arguments (no progress detected). Stop polling and either "
+                        "wait longer between checks, or report the current status to the user."
+                    )
                 return (
                     f"called `{tc.name}` {self._tool_streak} times in a row with "
                     "nearly the same arguments"
