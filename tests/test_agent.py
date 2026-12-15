@@ -2513,6 +2513,33 @@ class TestLoopDetector:
             ])
         assert reason == "called `read` 4 times in a row with nearly the same arguments"
 
+    def test_real_loop_still_trips_at_4_while_polling_is_bounded_at_12(self):
+        """Tradeoff guard: real (non-poll) repeated tool calls must still be
+        stopped at the normal cap, while read-only polling is allowed past 4 but
+        remains bounded at the poll cap. This makes the safety boundary explicit."""
+        # Real loop: identical non-poll tool call -> trips at 4 (unchanged).
+        real = _LoopDetector()
+        for i in range(4):
+            real_reason = real.note_tool_calls([
+                ToolCall(id=f"r{i}", name="read", arguments={"path": "/tmp/a.py"})
+            ])
+        assert real_reason == "called `read` 4 times in a row with nearly the same arguments"
+
+        # Polling: identical read-only webfetch status call is NOT a loop at 4...
+        poll = _LoopDetector()
+        for i in range(11):
+            reason = poll.note_tool_calls([
+                ToolCall(id=f"p{i}", name="webfetch", arguments={"url": "http://svc/status"})
+            ])
+            assert reason is None
+        # ...but it IS bounded (still caught) at 12 with an explicit poll message.
+        poll_reason = poll.note_tool_calls([
+            ToolCall(id="p12", name="webfetch", arguments={"url": "http://svc/status"})
+        ])
+        assert poll_reason is not None
+        assert "polled `webfetch` for status 12 times in a row" in poll_reason
+        assert "Stop polling" in poll_reason
+
     def test_an_answer_repeated_is_a_loop(self):
         detector = _LoopDetector()
         answer = "The bug is in the retry loop in client.py, line 42."
