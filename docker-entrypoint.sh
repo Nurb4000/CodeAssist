@@ -30,6 +30,35 @@ if [ ! -f "$CONFIG_FILE" ]; then
     exit 1
 fi
 
+# Install a global commit-msg guard that blocks accidental AI co-author trailers.
+# Uses core.hooksPath (global, inside this container) and delegates to any
+# repo-local commit-msg hook so existing hooks still run.
+HOOKS_DIR="/app/git-hooks"
+mkdir -p "$HOOKS_DIR"
+cat > "$HOOKS_DIR/commit-msg" << 'HOOK'
+#!/bin/sh
+# Guard: block accidental AI co-author trailers.
+if grep -iE 'Co-authored-by:.*(claude|anthropic|noreply@anthropic|chatgpt|openai|copilot)' "$1" >/dev/null 2>&1; then
+  echo "commit-msg: refusing commit containing an AI co-author trailer." >&2
+  echo "Remove the Co-authored-by line and try again." >&2
+  exit 1
+fi
+# Delegate to repo-local hook if present (core.hooksPath overrides .git/hooks).
+local_hook="$(git rev-parse --git-path hooks/commit-msg 2>/dev/null || true)"
+if [ -n "$local_hook" ] && [ -x "$local_hook" ]; then
+  self="$(cd \"$(dirname \"$0\")\" && pwd)/$(basename \"$0\")"
+  resolved_local="$(cd \"$(dirname \"$local_hook\")\" 2>/dev/null && pwd)/$(basename \"$local_hook\")"
+  if [ "$resolved_local" != "$self" ]; then
+    exec "$local_hook" "$@"
+  fi
+fi
+exit 0
+HOOK
+chmod +x "$HOOKS_DIR/commit-msg"
+if [ -z "$(git config --global --get core.hooksPath 2>/dev/null || true)" ]; then
+  git config --global core.hooksPath "$HOOKS_DIR" 2>/dev/null || true
+fi
+
 # Extract the listen port from [server] port (overridable via SERVER_PORT env).
 PORT=$(grep -A 5 '^\[server\]' "$CONFIG_FILE" | grep '^port' | head -1 | sed 's/.*=\s*//' | tr -d '[:space:]')
 PORT=${SERVER_PORT:-${PORT:-$DEFAULT_PORT}}
