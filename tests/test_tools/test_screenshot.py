@@ -168,9 +168,9 @@ async def test_capture_local_app_builds_server_url(monkeypatch):
 @pytest.mark.parametrize(
     "url",
     [
-        "http://127.0.0.1:8090/",
-        "http://localhost:3000/",
         "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/",
+        "http://192.168.1.20/app",
     ],
 )
 @pytest.mark.asyncio
@@ -180,6 +180,22 @@ async def test_private_or_internal_url_rejected(url):
     result = await tool._resolve_target_url(url, False, _Cfg())
     assert getattr(result, "error", False) is True
     assert "private or internal" in result.output
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8090/",
+        "http://localhost:3000/",
+        "http://[::1]:5173/",
+    ],
+)
+@pytest.mark.asyncio
+async def test_loopback_url_allowed_for_local_dev(url):
+    """Loopback is allowed for local dev/testing (matches browser allow_local)."""
+    tool = ScreenshotTool()
+    result = await tool._resolve_target_url(url, False, _Cfg())
+    assert result == url
 
 
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://example.com/x", "javascript:alert(1)"])

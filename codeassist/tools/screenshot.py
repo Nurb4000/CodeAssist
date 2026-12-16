@@ -18,6 +18,7 @@ import shutil
 import socket
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 
 from ..timeutil import local_now
 from . import Tool, ToolResult, live_config
@@ -175,12 +176,25 @@ class ScreenshotTool(Tool):
             # (file://) and private/internal services (SSRF). Constrain external
             # captures to public http(s) just like webfetch/http. The explicit
             # capture_local_app branch above stays allowed for the local UI.
+            # Loopback (localhost) is also allowed for local dev/testing,
+            # matching the browser tool's allow_local default; metadata/link-local,
+            # reserved, and non-loopback private ranges remain blocked by validate_url.
             if not url.startswith(("http://", "https://")):
                 return ToolResult(
                     output="Error: URL must start with http:// or https://",
                     error=True,
                 )
-            if not validate_url(url):
+            parsed = urlparse(url)
+            host = (parsed.hostname or "").lower().rstrip(".")
+            is_loopback = host in {"localhost", "::1", "0.0.0.0"} or host.endswith(".localhost")
+            if not is_loopback:
+                try:
+                    import ipaddress as _ip
+                    _ip_obj = _ip.ip_address(host)
+                    is_loopback = _ip_obj.is_loopback or str(getattr(_ip_obj, "ipv4_mapped", None) or _ip_obj) == "0.0.0.0"
+                except ValueError:
+                    is_loopback = False
+            if not is_loopback and not validate_url(url):
                 return ToolResult(
                     output=(
                         f"Error: URL '{url}' targets a private or internal "
