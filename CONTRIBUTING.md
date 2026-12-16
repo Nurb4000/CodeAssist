@@ -55,6 +55,13 @@ Use **rootless Docker** instead (`dockerd-rootless-setuptool.sh install`, then `
 
 If you must stay on a rootful daemon, map the container to the invoking user at launch instead of hardcoding an account: export `HOST_UID`/`HOST_GID` from `id` in a local wrapper script or gitignored `.env`, then add `user: "${HOST_UID}:${HOST_GID}"` to the service in your local compose override.
 
+The container entrypoint also installs a global `commit-msg` git hook (via
+`core.hooksPath` in the container's global gitconfig) that rejects AI
+co-author trailers (e.g. `Co-authored-by: Claude/Anthropic/...`). This applies
+to commits made inside the container (including the CodeAssist `git` tool);
+rebuild/recreate the container for entrypoint changes to take effect
+(`docker compose up -d --build`).
+
 If you already have root-owned files, fix **ownership**, not permissions:
 
 ```bash
