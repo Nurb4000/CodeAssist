@@ -645,6 +645,8 @@ async function loadSessions() {
 
         const moveWsBtn = document.createElement('button');
         moveWsBtn.className = 'rename-btn';
+        // Hidden with the session-worktree selector; keep the control for reversibility.
+        moveWsBtn.style.display = 'none';
         moveWsBtn.textContent = 'WS';
         moveWsBtn.title = 'Set session workspace from worktree selector';
         moveWsBtn.setAttribute('aria-label', 'Set session workspace');
