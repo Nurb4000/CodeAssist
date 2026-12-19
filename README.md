@@ -29,6 +29,12 @@ If you connect it to a **metered or paid API**, expect noticeably higher token c
 (and a larger bill) than a lean chat-only setup. Use a local model or a flat-rate endpoint
 when cost matters more than capability.
 
+## Features
+
+- Local web chat UI with file editing, shell execution, code search, and a persistent knowledge base.
+- Saved prompts: keep named, reusable prompt snippets and insert them into the composer from the **Prompts** button (alphabetical list, insert-only/no auto-send, create/edit/delete).
+- Skills, custom tools, Code Mode, browser/media tools, and admin controls — see [Feature set](docs/features.md) and the [user guide](docs/user-guide.md).
+
 ## Quick Start
 
 > Always specify your project folder. Without `--workspace` (or `WORKSPACE` in Docker),

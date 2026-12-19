@@ -16,6 +16,7 @@ The default registry exposes <!-- COUNT:tools -->36<!-- /COUNT:tools --> tools; 
 ## Chat and control
 
 - Streamed replies, tool confirmations, thinking blocks, live telemetry, and theme/keybind customization.
+- **Saved prompts** — a Prompts button near the composer opens a global library of named, reusable text snippets (listed alphabetically). Insert pastes into the message box without sending; prompts can be created, edited, and deleted from the same picker.
 - **Queue** a follow-up for the end of the turn or **Steer** it in at the next safe boundary; mid-turn controls are deferred until the server is idle.
 - **Diff** / **Revert here** on each completed turn. The turn's **Diff** aggregates every file change it made (write, edit, and shell/execute redirections) into one view; individual tool-call steps keep their own per-step diff, with staged revert, redo and file restore.
 - Headless `codeassist run` (text/JSON) and an ACP stdio adapter; see [Headless CLI and ACP](user-guide.md#headless-cli-and-acp).

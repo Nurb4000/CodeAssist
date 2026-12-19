@@ -17,23 +17,23 @@ defaults, and Docker precedence, see [Configuration](configuration.md).
 3. [Sessions: create, switch, rename, pin, delete](#sessions-create-switch-rename-pin-delete)
 4. [Switching agents (the mode selector)](#switching-agents-the-mode-selector)
 5. [Sending messages and attaching files](#sending-messages-and-attaching-files)
-6. [What happens during a turn](#what-happens-during-a-turn)
-7. [Staged revert, redo, and per-message diff](#staged-revert-redo-and-per-message-diff)
-8. [Thinking blocks (reasoning models)](#thinking-blocks-reasoning-models)
-9. [Context checkpoints and resuming](#context-checkpoints-and-resuming)
-10. [Footer telemetry: model, context, tokens](#footer-telemetry-model-context-tokens)
-11. [Import and export sessions](#import-and-export-sessions)
-12. [Admin & Settings page](#admin-settings-page)
-13. [Knowledge Base GUI](#knowledge-base-gui)
-14. [Tool Manager](#tool-manager)
-15. [Skills in chat](#skills-in-chat)
-16. [Code Mode (`execute`)](#code-mode-execute)
-17. [Persistent PTY (agent tools)](#persistent-pty-agent-tools)
-18. [Workstation worker daemon (experimental)](#workstation-worker-daemon-experimental)
-19. [Headless CLI and ACP](#headless-cli-and-acp)
-20. [Searching messages](#searching-messages)
-21. [Keyboard shortcuts & small behaviors](#keyboard-shortcuts-small-behaviors)
-22. [Restart and recovery](#restart-and-recovery)
+7. [What happens during a turn](#what-happens-during-a-turn)
+8. [Staged revert, redo, and per-message diff](#staged-revert-redo-and-per-message-diff)
+9. [Thinking blocks (reasoning models)](#thinking-blocks-reasoning-models)
+10. [Context checkpoints and resuming](#context-checkpoints-and-resuming)
+11. [Footer telemetry: model, context, tokens](#footer-telemetry-model-context-tokens)
+12. [Import and export sessions](#import-and-export-sessions)
+13. [Admin & Settings page](#admin-settings-page)
+14. [Knowledge Base GUI](#knowledge-base-gui)
+15. [Tool Manager](#tool-manager)
+16. [Skills in chat](#skills-in-chat)
+17. [Code Mode (`execute`)](#code-mode-execute)
+18. [Persistent PTY (agent tools)](#persistent-pty-agent-tools)
+19. [Workstation worker daemon (experimental)](#workstation-worker-daemon-experimental)
+20. [Headless CLI and ACP](#headless-cli-and-acp)
+21. [Searching messages](#searching-messages)
+22. [Keyboard shortcuts & small behaviors](#keyboard-shortcuts-small-behaviors)
+23. [Restart and recovery](#restart-and-recovery)
 
 ---
 
@@ -203,6 +203,24 @@ rejected, the badge changes to **Not sent** so it is clear that it must be resen
 a steer as a normal queued follow-up, so the control is always available. If you request a session
 switch while a queued message is waiting, the switch is deferred until the follow-up turns drain so
 the message is not delivered to the wrong session.
+
+## Saved prompts
+
+The **Prompts** button next to the composer attachment control opens a small saved-prompts picker.
+Use it for prompts you reuse often (review checklists, commit-message instructions, debugging
+templates, etc.) instead of retyping or copy/pasting.
+
+- **Insert (paste, no auto-send).** Click **Insert** on a prompt to paste its content into the message
+  box. It is appended (with a blank line) when the box already has text, then the input is focused so
+  you can edit before sending. Nothing is sent automatically.
+- **Named and alphabetical.** Each prompt has a name; the list is shown in alphabetical order
+  (case-insensitive) so common prompts are easy to scan.
+- **Create / edit / delete.** Use the form at the bottom of the picker to add a new prompt (name +
+  content) or to edit the selected one; **Delete** removes it (with confirmation).
+- **Global and persisted.** Saved prompts are stored in CodeAssist's local data (not tied to a single
+  session) and remain available across sessions/restarts.
+- **Not the same as Skills.** Skills (`/name` slash commands) are reusable workflows/instructions;
+  saved prompts are plain text snippets inserted into the composer for you to review and send.
 
 ### Deferred controls during a turn
 
