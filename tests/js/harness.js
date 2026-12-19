@@ -107,15 +107,21 @@ async function boot({ fixtures = {}, preload = null } = {}) {
 
   window.fetch = async (url, opts = {}) => {
     const full = String(url);
+    const method = (opts && opts.method) || 'GET';
     requests.push(full);
+    requests.details = requests.details || [];
+    let sent = null;
+    try { sent = opts && opts.body ? JSON.parse(opts.body) : null; } catch {}
+    requests.details.push({ url: full, method, body: sent });
     const pathOnly = full.split('?')[0];
     // Prefer an exact-URL fixture (query string included) so a test can give two
     // sessions different responses for the same endpoint, e.g. /api/todos.
     const entry = routes[full] !== undefined ? routes[full] : routes[pathOnly];
     // A fixture may be a function of the HTTP method, for endpoints the app
     // hits with more than one verb (/api/sessions is both a list and a create).
+    // Extra args (url, body) are available for tests that need them.
     const body = typeof entry === 'function'
-      ? entry((opts && opts.method) || 'GET')
+      ? entry(method, full, sent)
       : (entry !== undefined ? entry : {});
     return {
       ok: true,

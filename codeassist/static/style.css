@@ -2465,3 +2465,81 @@ body.is-working .mode-dot {
 [data-theme="light"] .web-activity-header { background: #eaeef2; }
 [data-theme="light"] .wa-url { color: #1f2328; }
 [data-theme="light"] .wa-tool { color: #0969da; }
+
+/* Saved prompts */
+#prompts-btn {
+    padding: 8px 10px;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 13px;
+    flex-shrink: 0;
+    align-self: flex-end;
+}
+#prompts-btn:hover { border-color: var(--accent); color: var(--text-primary); }
+
+.prompt-list {
+    max-height: 260px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-primary);
+}
+.prompt-empty {
+    padding: 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.prompt-item {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 10px;
+    border-bottom: 1px solid var(--border);
+}
+.prompt-item:last-child { border-bottom: none; }
+.prompt-item-main { min-width: 0; flex: 1; }
+.prompt-item-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    word-break: break-word;
+}
+.prompt-item-preview {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.prompt-item-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+}
+.prompt-item-actions button {
+    padding: 4px 8px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 11px;
+}
+.prompt-item-actions button:hover { border-color: var(--accent); }
+.prompt-input, .prompt-textarea {
+    width: 100%;
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text-primary);
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 13px;
+    box-sizing: border-box;
+}
+.prompt-textarea { resize: vertical; min-height: 90px; }

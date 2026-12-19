@@ -52,7 +52,7 @@ def __getattr__(name: str) -> Path:  # PEP 562: module-level lazy attribute
         return _resolve_db_path()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 # Web Activity history: same cap the panel renders, so the DB and DOM stay in
 # step. Older rows (and their screenshots) are pruned on insert.
@@ -290,6 +290,10 @@ async def init_db():
         if current_version < 24:
             await _add_v24_tables(db)
             current_version = 24
+
+        if current_version < 25:
+            await _add_v25_tables(db)
+            current_version = 25
 
         await db.execute(
             "INSERT OR REPLACE INTO schema_info (key, value) VALUES ('version', ?)",
@@ -1082,6 +1086,27 @@ async def _add_v24_tables(db):
     await db.execute(
         "CREATE INDEX IF NOT EXISTS idx_web_activity_session_time "
         "ON web_activity(session_id, created_at)"
+    )
+    await db.commit()
+
+
+async def _add_v25_tables(db):
+    """Store user-defined reusable prompt snippets (stock prompts).
+
+    Global (not session-scoped): a developer saves named prompts and inserts
+    them into the chat composer. Content is plain text; ordering is by name.
+    """
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS saved_prompts (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_saved_prompts_name ON saved_prompts(name COLLATE NOCASE)"
     )
     await db.commit()
 

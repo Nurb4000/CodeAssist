@@ -12,6 +12,7 @@ const modelInfoEl = document.getElementById('model-info');
 const compactBtn = document.getElementById('compact-btn');
 const planDisplayEl = document.getElementById('plan-display');
 const attachBtn = document.getElementById('attach-btn');
+const promptsBtn = document.getElementById('prompts-btn');
 const fileInputEl = document.getElementById('file-input');
 const attachPreviewEl = document.getElementById('attach-preview');
 const inputAreaEl = document.getElementById('input-area');
@@ -2941,6 +2942,154 @@ function showConfirmDialog(confirmId, toolName, args, inWorkspace, riskHint) {
     };
 }
 
+function escapeAttr(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
+function insertPromptIntoInput(content) {
+    const text = String(content ?? '');
+    if (!text) return;
+    const current = inputEl.value || '';
+    if (!current.trim()) {
+        inputEl.value = text;
+    } else {
+        const sep = current.endsWith('\n') ? '\n' : '\n\n';
+        inputEl.value = current + sep + text;
+    }
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    inputEl.focus();
+    inputEl.selectionStart = inputEl.selectionEnd = inputEl.value.length;
+}
+
+async function openSavedPromptsDialog() {
+    let prompts = [];
+    try {
+        const res = await api('GET', '/api/saved-prompts');
+        prompts = (res && res.prompts) || [];
+    } catch (e) {
+        showError('Failed to load saved prompts: ' + (e.message || e));
+        return;
+    }
+
+    const renderList = (items) => {
+        if (!items.length) {
+            return '<div class="prompt-empty">No saved prompts yet. Create one below.</div>';
+        }
+        return items.map(p => `
+            <div class="prompt-item" data-id="${escapeAttr(p.id)}">
+                <div class="prompt-item-main">
+                    <div class="prompt-item-name" title="${escapeAttr(p.name)}">${escapeHtml(p.name)}</div>
+                    <div class="prompt-item-preview" title="${escapeAttr(p.content)}">${escapeHtml((p.content || '').slice(0, 140))}${(p.content || '').length > 140 ? '…' : ''}</div>
+                </div>
+                <div class="prompt-item-actions">
+                    <button type="button" class="prompt-insert-btn" data-id="${escapeAttr(p.id)}">Insert</button>
+                    <button type="button" class="prompt-edit-btn" data-id="${escapeAttr(p.id)}">Edit</button>
+                    <button type="button" class="prompt-delete-btn" data-id="${escapeAttr(p.id)}">Delete</button>
+                </div>
+            </div>`).join('');
+    };
+
+    const overlay = openModal(`
+        <h3 style="margin-bottom:8px;">Saved prompts</h3>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Named prompts listed alphabetically. Insert pastes into the message box (it does not send).</p>
+        <div id="prompt-list" class="prompt-list">${renderList(prompts)}</div>
+        <hr style="border:none;border-top:1px solid var(--border);margin:12px 0;">
+        <div class="prompt-form">
+            <label style="display:block;font-size:12px;color:var(--text-muted);margin-bottom:4px;">Name</label>
+            <input id="prompt-name-input" class="prompt-input" type="text" maxlength="120" placeholder="Prompt name">
+            <label style="display:block;font-size:12px;color:var(--text-muted);margin:8px 0 4px;">Content</label>
+            <textarea id="prompt-content-input" class="prompt-textarea" rows="5" maxlength="20000" placeholder="Prompt content..."></textarea>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;" id="prompt-form-status">Create a new prompt, or edit an existing one.</div>
+        </div>
+    `, `
+        <button class="modal-btn modal-cancel">Close</button>
+        <button id="prompt-save-btn" class="modal-btn primary">Save prompt</button>
+    `);
+
+    let editingId = null;
+    const listEl = overlay.querySelector('#prompt-list');
+    const nameEl = overlay.querySelector('#prompt-name-input');
+    const contentEl = overlay.querySelector('#prompt-content-input');
+    const statusEl = overlay.querySelector('#prompt-form-status');
+    const saveBtn = overlay.querySelector('#prompt-save-btn');
+
+    const refresh = async () => {
+        const res = await api('GET', '/api/saved-prompts');
+        prompts = (res && res.prompts) || [];
+        listEl.innerHTML = renderList(prompts);
+        wireList();
+    };
+
+    const setForm = (prompt) => {
+        editingId = prompt ? prompt.id : null;
+        nameEl.value = prompt ? prompt.name : '';
+        contentEl.value = prompt ? prompt.content : '';
+        saveBtn.textContent = prompt ? 'Update prompt' : 'Save prompt';
+        statusEl.textContent = prompt ? `Editing "${prompt.name}".` : 'Create a new prompt, or edit an existing one.';
+    };
+
+    const wireList = () => {
+        listEl.querySelectorAll('.prompt-insert-btn').forEach(btn => {
+            btn.onclick = () => {
+                const p = prompts.find(x => x.id === btn.dataset.id);
+                if (!p) return;
+                insertPromptIntoInput(p.content);
+                overlay.remove();
+            };
+        });
+        listEl.querySelectorAll('.prompt-edit-btn').forEach(btn => {
+            btn.onclick = () => {
+                const p = prompts.find(x => x.id === btn.dataset.id);
+                if (!p) return;
+                setForm(p);
+                nameEl.focus();
+            };
+        });
+        listEl.querySelectorAll('.prompt-delete-btn').forEach(btn => {
+            btn.onclick = async () => {
+                const p = prompts.find(x => x.id === btn.dataset.id);
+                if (!p) return;
+                if (!confirm(`Delete saved prompt "${p.name}"?`)) return;
+                try {
+                    await api('DELETE', `/api/saved-prompts/${p.id}`);
+                    if (editingId === p.id) setForm(null);
+                    await refresh();
+                } catch (e) {
+                    showError('Failed to delete prompt: ' + (e.message || e));
+                }
+            };
+        });
+    };
+
+    wireList();
+
+    overlay.querySelector('.modal-cancel').onclick = () => overlay.remove();
+    saveBtn.onclick = async () => {
+        const name = nameEl.value.trim();
+        const content = contentEl.value;
+        if (!name) { showError('Prompt name is required'); nameEl.focus(); return; }
+        if (!content.trim()) { showError('Prompt content is required'); contentEl.focus(); return; }
+        saveBtn.disabled = true;
+        try {
+            if (editingId) {
+                await api('PATCH', `/api/saved-prompts/${editingId}`, { name, content });
+            } else {
+                await api('POST', '/api/saved-prompts', { name, content });
+            }
+            setForm(null);
+            await refresh();
+        } catch (e) {
+            showError('Failed to save prompt: ' + (e.message || e));
+        } finally {
+            saveBtn.disabled = false;
+        }
+    };
+}
+
 // ── Session export / import ─────────────────────────────────────────────────
 
 function openModal(bodyHtml, actionsHtml) {
@@ -4890,6 +5039,7 @@ if (deliverySteerBtn) deliverySteerBtn.addEventListener('click', () => setDelive
 setDeliveryMode(deliveryMode);
 
 attachBtn.addEventListener('click', () => fileInputEl.click());
+if (promptsBtn) promptsBtn.addEventListener('click', () => openSavedPromptsDialog());
 fileInputEl.addEventListener('change', async () => {
     try {
         for (const file of Array.from(fileInputEl.files)) {

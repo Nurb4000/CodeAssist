@@ -17,6 +17,7 @@ def register_routes(app: FastAPI):
     from .mcp import router as mcp_router
     from .oauth import router as oauth_router
     from .plugins import router as plugins_router
+    from .saved_prompts import router as saved_prompts_router
     from .sessions import router as sessions_router
     from .settings import router as settings_router
     from .skills import router as skills_router
@@ -24,6 +25,7 @@ def register_routes(app: FastAPI):
     from .tools import router as tools_router
 
     app.include_router(sessions_router)
+    app.include_router(saved_prompts_router)
     app.include_router(config_router)
     app.include_router(automations_router)
     app.include_router(agents_router)
