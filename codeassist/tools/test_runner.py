@@ -344,6 +344,8 @@ class TestRunnerTool(Tool):
         "Supports pytest, Node's built-in test runner, jest, vitest, go test, cargo test, maven, and gradle. "
         "By default runs on the configured remote test VM (SSH + rsync) and "
         "falls back to local execution only when the VM is unavailable. "
+        "The VM account has sudo access and the VM is normally reset between projects, "
+        "so install any test dependencies you need on the VM. "
         "Returns structured results with pass/fail counts, failure details, "
         "and the target that produced them."
     )
