@@ -22,6 +22,18 @@ is always done by `test_runner`; this skill is guidance only.
 - The synced workspace lives in `[remote_test_vm].remote_dir` (default
   `~/codeassist-tests` on the VM), not shared scratch under `/tmp`.
 
+## VM environment
+
+- The VM account has `sudo` access inside the VM (much like the CodeAssist
+  container account has inside the container). You can install any packages,
+  services, or toolchains needed for testing (for example, `sudo apt-get install ...`,
+  `pip install ...`, or other distro-appropriate package managers).
+- The VM is normally reset between projects to keep it clean, so installed
+  dependencies should be treated as ephemeral. Reinstall whatever the current
+  session needs rather than assuming prior packages are still present.
+- Because it is a disposable test environment, prefer installing missing
+  dependencies on the VM over working around them or switching to local runs.
+
 ## Steps
 
 1. Run `test_runner` normally (no `target` argument) for the default path.
