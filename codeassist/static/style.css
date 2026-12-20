@@ -1518,7 +1518,8 @@ body {
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding-top: 12vh;
+    padding: 4vh 16px;
+    overflow-y: auto;
     z-index: 1000;
     font-family: inherit;
 }
@@ -1529,6 +1530,9 @@ body {
     border-radius: 10px;
     padding: 20px;
     width: min(560px, 92vw);
+    max-height: calc(100vh - 8vh);
+    display: flex;
+    flex-direction: column;
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
 }
 
@@ -1537,6 +1541,8 @@ body {
     flex-direction: column;
     gap: 6px;
     margin-bottom: 14px;
+    overflow-y: auto;
+    min-height: 0;
 }
 
 .modal-hint {
@@ -1582,6 +1588,7 @@ body {
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+    flex-shrink: 0;
 }
 
 .modal-btn {
