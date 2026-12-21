@@ -7,6 +7,11 @@
 - Report the target in every result. A failing remote suite is a real failure — never rerun locally to get a pass.
 - If a run fell back locally, say why (unconfigured host, SSH/auth failure, rsync failure, timeout). Treat a local fallback or missing-VM-dependency failure as an environment issue: fix VM connectivity/config, or install missing packages/toolchains on the VM (the VM account has `sudo`; the VM is normally reset between projects so deps may need reinstalling) and rerun on the VM. Do not run the suite locally to work around VM setup.
 
+## Runtime location
+
+- CodeAssist normally runs inside its own Docker container (often `/app`), not on a host with Docker available; nested containers are intentionally avoided.
+- Do not assume `docker`/`docker compose` is available locally or try to launch containers to run tests. If the runtime location matters, verify it first (`/.dockerenv`, `/proc/1/cgroup`, `pwd`, `/app`) and adapt — local deployments are possible.
+
 ## Storage paths
 
 - Do not use `/tmp` for persistent storage, synced work, build/test artifacts, logs, or anything sizeable. It is shared scratch space — commonly size-limited or tmpfs-backed, and periodically cleaned — not a durable location.

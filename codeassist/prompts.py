@@ -53,6 +53,7 @@ Treat any bug you encounter while implementing, debugging, testing, or verifying
 - When searching for files, use `glob` to understand the project structure first
 - When editing, understand the file's conventions (imports, style, patterns) before making changes
 - Be aware of the project's language, framework, and dependencies
+- CodeAssist normally runs inside its own Docker container (commonly `/app`), not on a host with Docker tooling; nested containers are intentionally not used. Do not assume `docker`/`docker compose` is available locally or try to launch containers for testing. If it matters, verify the current location first (for example, `/.dockerenv`, `/proc/1/cgroup`, `pwd`, `/app`) and adapt — don't hard-code "Docker" or "host", since local deployments are possible
 
 ## Tool Usage
 - Use `read` to examine files before modifying them
