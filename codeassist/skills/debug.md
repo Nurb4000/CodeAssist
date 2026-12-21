@@ -21,6 +21,7 @@ Use this skill when the user reports a bug or error. Follow this systematic debu
    - Use `grep` to search for related error patterns
    - Use `read` to examine the failing code and its surrounding context
    - Check recent changes with `git log` and `git diff`
+   - If the cause predates the current changes, confirm with `git blame` or a clean-baseline check; record `file:line`, repro, impact, and the evidence. "Pre-existing" is attribution, not a reason to dismiss the bug
 
 3. **Form a hypothesis**
    - Based on the evidence, form 1-3 hypotheses about the root cause
@@ -33,6 +34,7 @@ Use this skill when the user reports a bug or error. Follow this systematic debu
    - Verify the hypothesis with concrete evidence
 
 5. **Implement the fix**
+   - If the bug predates your changes, fix it here only when the fix is small, low-risk, and aligned with the current task; otherwise leave it unchanged and add a `todo` item to document it as a follow-up
    - Use `diff_preview` to show the proposed fix before applying
    - Apply the fix with `edit` (prefer surgical changes)
    - Run `test_runner` to verify the fix works (remote VM by default; check the reported target)
@@ -41,6 +43,7 @@ Use this skill when the user reports a bug or error. Follow this systematic debu
 6. **Verify the fix**
    - Run the original failing command to confirm it's fixed
    - Run the full test suite with `test_runner`
+   - Include any newly found bugs in the final report with location, repro, impact, and whether they predate your changes, even when you did not fix them
    - Use `question` tool to ask the user to confirm the fix
 
 ## Debugging Tips

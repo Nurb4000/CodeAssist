@@ -12,3 +12,8 @@
 - Do not use `/tmp` for persistent storage, synced work, build/test artifacts, logs, or anything sizeable. It is shared scratch space — commonly size-limited or tmpfs-backed, and periodically cleaned — not a durable location.
 - Work inside the workspace. On the dedicated test VM, use its regular filesystem: `$HOME/codeassist-tests` (the configured `remote_test_vm.remote_dir`, default `~/codeassist-tests`) or another explicit path under `$HOME` / `/var/lib`. The VM is dedicated, so persistent directories are fine.
 - `/tmp` is acceptable only for tiny throwaway scratch that you delete in the same session.
+
+## Newly discovered bugs
+
+- If you find a bug while debugging or verifying changes, do not dismiss it because it predates the current work. Verify attribution with `git diff`/`git blame` or a baseline check, then document it with `file:line`, repro, impact, and the evidence.
+- Fix it directly only when the fix is small, low-risk, and fits the task; otherwise record a follow-up (todo/issue) and report it clearly. "Not from my changes" is never a reason to stay silent.

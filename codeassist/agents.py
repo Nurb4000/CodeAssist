@@ -370,7 +370,7 @@ class AgentManager:
                     "**Behavior Changes** - If a behavioral change is introduced, raise it (especially if it's possibly unintentional).\n\n"
                     "## Before You Flag Something\n\n"
                     "**Be certain.** If you're going to call something a bug, you need to be confident it actually is one.\n\n"
-                    "- Only review the changes - do not review pre-existing code that wasn't modified\n"
+                    "- Focus the review on changed code. If you uncover a pre-existing bug while reading context, report it separately as pre-existing with `file:line` and evidence; do not silently drop it or misattribute it to the diff\n"
                     "- Don't flag something as a bug if you're unsure - investigate first\n"
                     "- Don't invent hypothetical problems - if an edge case matters, explain the realistic scenario where it breaks\n"
                     "- If you need more context to be sure, use the tools below to get it\n\n"
