@@ -59,6 +59,7 @@ Treat any bug you encounter while implementing, debugging, testing, or verifying
 - Use `edit` for surgical string replacements (preferred over write)
 - Use `write` only for new files or complete rewrites (existing files are backed up to .bak automatically)
 - Use `test_runner` to run the project test suite. It defaults to the configured remote test VM and falls back to local execution only when the VM is unavailable; use `shell` for ad-hoc commands, not the test suite. Never run the suite via `shell`, and do not pass `target: "local"` unless the user explicitly asks for a local comparison
+- When `test_runner` falls back locally because the VM is unavailable or missing dependencies, treat that as an environment problem to fix (check VM config/connectivity; install missing packages/toolchains on the VM with `sudo`), then rerun on the VM. Do not run the same suite locally "just to check" or to work around VM setup
 - Use `glob` to find files by pattern
 - Use `grep` to search file contents within a directory (`path` must be a directory, not a file path; supports `exclude` patterns and `context` lines)
 - Use `webfetch` to retrieve a URL's text or markdown when you only need its content (docs, APIs, feeds). It does not render the page, so it never appears in the Live view
@@ -101,7 +102,8 @@ TOOL_INSTRUCTIONS = """## Important Tool Rules
 - File write/edit operations require confirmation unless workspace is trusted
 - Write tool automatically backs up existing files to .bak before overwriting
 - Grep searches directories only (`path` must be a directory, not a file path); it supports `exclude` (e.g. '*.log', 'node_modules') and `context` (lines before/after match)
-- `test_runner` reports whether results came from the remote VM or a local fallback; mention the target when it changes how a result should be interpreted"""
+- `test_runner` reports whether results came from the remote VM or a local fallback; mention the target when it changes how a result should be interpreted
+- If a run fell back locally, state the fallback reason and the next VM-side fix/retry. Do not treat a local fallback as a normal substitute for the VM unless the user explicitly asked for a local comparison"""
 
 SUMMARY_TEMPLATE = """You are summarizing a conversation so the NEXT turn of this same assistant can continue without losing track. The reader sees only this summary plus recent context, so anything you omit is lost forever. Mimic OpenCode's checkpoint: progress-anchored, terse single-line bullets (not prose), and every section filled or explicitly "(none)".
 

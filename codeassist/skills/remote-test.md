@@ -38,12 +38,9 @@ is always done by `test_runner`; this skill is guidance only.
 
 1. Run `test_runner` normally (no `target` argument) for the default path.
 2. Report which target produced the result. If it fell back locally, say why.
-3. To compare environments, run twice:
-   - `test_runner` with `target: "remote"` — forces the VM; fails if unreachable.
-   - `test_runner` with `target: "local"` — forces the container.
-4. If the remote result differs, check the VM's dependencies and
-   `[remote_test_vm].remote_env` (e.g. activate the right virtualenv) before
-   assuming the code is at fault.
+3. If the VM run fails because packages, services, or toolchains are missing, install them on the VM (it has `sudo`; use the distro-appropriate package manager or `pip`/`npm` as needed) and rerun on the VM. Do not switch to `target: "local"` to work around missing VM dependencies.
+4. Only compare environments when the user explicitly asks for a local comparison: run `test_runner` with `target: "remote"` and then `target: "local"`, and report both targets.
+5. If a remote result differs from an explicitly requested local comparison, check the VM's dependencies and `[remote_test_vm].remote_env` (e.g. activate the right virtualenv) before assuming the code is at fault.
 
 ## Troubleshooting
 
@@ -55,8 +52,9 @@ is always done by `test_runner`; this skill is guidance only.
 - **rsync failed** — confirm `remote_dir` is writable and `rsync` and `ssh` are
   installed in the image. Check `rsync_excludes` if files are missing remotely.
 - **Tests fail only on the VM** — inspect `remote_env`, the VM's Python/toolchain
-  versions, and any services the suite expects. Do not silently switch to local
-  results to make a failing suite pass.
+  versions, and any services the suite expects. Install missing dependencies on
+  the VM with `sudo` rather than rerunning locally. Do not silently switch to
+  local results to make a failing suite pass.
 
 Do not ask the user for the VM IP during a session; it is administrator config
 (`[remote_test_vm]` in TOML, Settings > Remote Test VM, or

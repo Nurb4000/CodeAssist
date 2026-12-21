@@ -345,7 +345,9 @@ class TestRunnerTool(Tool):
         "By default runs on the configured remote test VM (SSH + rsync) and "
         "falls back to local execution only when the VM is unavailable. "
         "The VM account has sudo access and the VM is normally reset between projects, "
-        "so install any test dependencies you need on the VM. "
+        "so install any test dependencies you need on the VM and rerun there. "
+        "Do not use local runs to work around missing VM dependencies or connectivity; "
+        "only use target='local' when the user explicitly asks for a local comparison. "
         "Returns structured results with pass/fail counts, failure details, "
         "and the target that produced them."
     )
@@ -366,7 +368,7 @@ class TestRunnerTool(Tool):
             },
             "target": {
                 "type": "string",
-                "description": "Where to run: 'auto' (remote if configured, else local), 'remote', or 'local'",
+                "description": "Where to run: 'auto' (remote if configured, else local), 'remote', or 'local'. Use 'local' only when the user explicitly asks for a local comparison.",
                 "enum": ["auto", "remote", "local"],
                 "default": "auto",
             },

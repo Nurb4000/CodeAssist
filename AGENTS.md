@@ -5,7 +5,7 @@
 - Run the project test suite only through `test_runner` with its default target. The configured remote test VM is the default; local container execution is a fallback used only when that VM is unreachable.
 - Never run the test suite with `pytest`, `npm test`, or similar via `shell`. Do not pass `target: "local"` unless the user explicitly asks for a local comparison.
 - Report the target in every result. A failing remote suite is a real failure — never rerun locally to get a pass.
-- If a run fell back locally, say why (unconfigured host, SSH/auth failure, rsync failure, timeout).
+- If a run fell back locally, say why (unconfigured host, SSH/auth failure, rsync failure, timeout). Treat a local fallback or missing-VM-dependency failure as an environment issue: fix VM connectivity/config, or install missing packages/toolchains on the VM (the VM account has `sudo`; the VM is normally reset between projects so deps may need reinstalling) and rerun on the VM. Do not run the suite locally to work around VM setup.
 
 ## Storage paths
 

@@ -37,7 +37,7 @@ Use this skill when the user reports a bug or error. Follow this systematic debu
    - If the bug predates your changes, fix it here only when the fix is small, low-risk, and aligned with the current task; otherwise leave it unchanged and add a `todo` item to document it as a follow-up
    - Use `diff_preview` to show the proposed fix before applying
    - Apply the fix with `edit` (prefer surgical changes)
-   - Run `test_runner` to verify the fix works (remote VM by default; check the reported target)
+   - Run `test_runner` to verify the fix works (remote VM by default; check the reported target). If dependencies are missing on the VM, install them on the VM with `sudo` and rerun there; do not rerun locally as a workaround
    - Check that no existing tests were broken
 
 6. **Verify the fix**

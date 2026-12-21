@@ -17,7 +17,7 @@ Create comprehensive tests for the specified code.
    - Error conditions
    - Boundary values
 3. **Write tests** following the project's test framework
-4. **Run tests** with `test_runner` (default target: remote VM when configured; local only if the VM is unreachable). Never use `shell` for the suite or stage work in `/tmp`
+4. **Run tests** with `test_runner` (default target: remote VM when configured; local only if the VM is unreachable). Never use `shell` for the suite or stage work in `/tmp`. If the VM is missing dependencies, install them on the VM (`sudo` is available; the VM may be reset between projects) and rerun on the VM — do not rerun locally as a workaround.
 
 ## Test Structure
 
