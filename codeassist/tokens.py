@@ -101,10 +101,10 @@ async def _summarize_head(
 
     # Leave room for the summary template, the previous summary and the
     # chat-format envelope when budgeting the head to the compaction window.
+    budget_model = compaction_model or (
+        main_llm_config.model if main_llm_config else "gpt-4"
+    )
     if max_input_tokens:
-        budget_model = compaction_model or (
-            main_llm_config.model if main_llm_config else "gpt-4"
-        )
         budget_encoding = _get_encoding(budget_model)
         previous_tokens = len(budget_encoding.encode(previous_summary or ""))
         scaffold_tokens = len(budget_encoding.encode(SUMMARY_TEMPLATE)) + 800
@@ -134,20 +134,59 @@ async def _summarize_head(
         return ""
 
     compaction_client = LLMClient(compaction_llm_cfg)
-    user_prompt = COMPACTION_USER_PROMPT.format(
-        previous_summary=previous_summary or "(No previous summary)",
-        conversation=head_text,
-    )
-    compaction_msgs = [
-        {"role": "system", "content": SUMMARY_TEMPLATE},
-        {"role": "user", "content": user_prompt},
-    ]
-    summary_text = await _stream_summary(compaction_client, compaction_msgs)
-    if not summary_text.strip() or not summary_is_filled(summary_text):
-        nudged = list(compaction_msgs)
-        nudged[-1] = {"role": "user", "content": SUMMARY_NUDGE}
-        summary_text = await _stream_summary(compaction_client, nudged)
-    return summary_text
+    from .llm import ContextWindowExceeded
+
+    budget = max_input_tokens
+    attempt_head = head_text
+    for attempt in range(4):
+        user_prompt = COMPACTION_USER_PROMPT.format(
+            previous_summary=previous_summary or "(No previous summary)",
+            conversation=attempt_head,
+        )
+        compaction_msgs = [
+            {"role": "system", "content": SUMMARY_TEMPLATE},
+            {"role": "user", "content": user_prompt},
+        ]
+        try:
+            summary_text = await _stream_summary(compaction_client, compaction_msgs)
+        except ContextWindowExceeded:
+            if attempt == 3:
+                log.warning("Compaction request exceeded context window after retries; giving up")
+                return ""
+            # Token estimation (tiktoken) can undercount vs the backend tokenizer,
+            # so a "fitting" prompt may still overflow. Shrink aggressively and retry.
+            if budget:
+                budget = max(256, int(budget * 0.6))
+            else:
+                budget = max(256, len(_get_encoding(budget_model).encode(attempt_head)) // 2)
+            log.warning(
+                "Compaction request exceeded context window; retrying with smaller budget (%d tokens, attempt %d/3)",
+                budget, attempt + 1,
+            )
+            attempt_head = _fit_text_to_tokens(attempt_head, budget, model=budget_model)
+            continue
+
+        if not summary_text.strip() or not summary_is_filled(summary_text):
+            nudged = list(compaction_msgs)
+            nudged[-1] = {"role": "user", "content": SUMMARY_NUDGE}
+            try:
+                summary_text = await _stream_summary(compaction_client, nudged)
+            except ContextWindowExceeded:
+                if attempt == 3:
+                    log.warning("Compaction nudge exceeded context window after retries; giving up")
+                    return ""
+                if budget:
+                    budget = max(256, int(budget * 0.6))
+                else:
+                    budget = max(256, len(_get_encoding(budget_model).encode(attempt_head)) // 2)
+                log.warning(
+                    "Compaction nudge exceeded context window; retrying with smaller budget (%d tokens, attempt %d/3)",
+                    budget, attempt + 1,
+                )
+                attempt_head = _fit_text_to_tokens(attempt_head, budget, model=budget_model)
+                continue
+        return summary_text
+    return ""
 
 # LRU cache for tiktoken encodings to avoid repeated lookups and unbounded
 # growth when models change. Max 16 entries covers all common models.
