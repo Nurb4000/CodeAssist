@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tzdata \
         libatomic1 \
         nodejs \
+        python-is-python3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Chromium powers the screenshot tool (headless Chrome via CDP). Installed with
