@@ -117,6 +117,8 @@ trust_all = "ask"
 # set via Settings > Tools in the admin UI. Changing this file requires a
 # rebuild (the image COPYs it in at build time). Keep the default local; point
 # it at your own synthesis server via Settings > Tools, not a baked-in address.
+# host accepts a full base URL (preferred, like llm.base_url) or a bare hostname.
+# Examples: "http://musicgen.example.test:3000" or "musicgen.example.test" (+ port).
 host = "localhost"
 port = 3000
 timeout_seconds = 9000

@@ -284,8 +284,13 @@ trust_all = "ask"
 
 [musicgen]
 # External ACE-Step synthesis server (musicgen) used by the musicgen tool.
-# Set host to your synthesis server's hostname in practice; defaults target localhost.
-# host = "musicgen.example.test"
+# `host` accepts a full base URL (preferred, consistent with llm.base_url) or a
+# bare hostname. When a bare hostname is used, `port` is appended as http://host:port.
+# Examples:
+#   host = "http://musicgen.example.test:3000"   # full URL (preferred)
+#   host = "https://musicgen.example.test"       # https URL
+#   host = "musicgen.example.test"               # bare hostname + port below
+# host = "http://musicgen.example.test:3000"
 # port = 3000
 # timeout_seconds = 900
 

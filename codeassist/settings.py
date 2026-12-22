@@ -198,10 +198,11 @@ SETTINGS_CATALOG: list[dict[str, Any]] = [
     # override is needed. Applied live and persisted in the DB (survives a data
     # reset / container recreation); the musicgen tool reads them at call time.
     {"key": "musicgen.host", "section": "musicgen", "field": "host", "type": "str",
-     "label": "MusicGen host", "description": "Host of the external ACE-Step musicgen server (blank = localhost).",
+     "label": "MusicGen host / base URL",
+     "description": "Musicgen server host or full base URL (e.g. musicgen.local or http://musicgen.local:3000). Include http:// or https:// for a full URL; a bare hostname uses the port below.",
      "group": "MusicGen", "restart_required": False},
     {"key": "musicgen.port", "section": "musicgen", "field": "port", "type": "int",
-     "label": "MusicGen port", "description": "Port of the external ACE-Step musicgen server (default 3000).",
+     "label": "MusicGen port", "description": "Port used when MusicGen host is a bare hostname (default 3000). Ignored when host is a full URL with an explicit port.",
      "group": "MusicGen", "restart_required": False},
     {"key": "musicgen.timeout_seconds", "section": "musicgen", "field": "timeout_seconds", "type": "int",
      "label": "MusicGen timeout (s)", "description": "Seconds to wait for a musicgen generation before aborting (default 900).",
@@ -351,6 +352,7 @@ _CONSTRAINTS: dict[str, dict] = {
     "tools.tool_output_max_tokens": {"min": 1},
     "tools.webfetch_max_chars": {"min": 1},
     "tools.webfetch_timeout_seconds": {"min": 1, "max": 300},
+    "musicgen.host": {"url_or_host": True},
     "musicgen.port": {"min": 1, "max": 65535},
     "musicgen.timeout_seconds": {"min": 1},
     "musicgen.download_timeout_seconds": {"min": 1, "max": 3600},
@@ -662,6 +664,14 @@ def validate_setting(spec: dict, value: Any) -> str | None:
         parsed = urlparse(str(value))
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             return f"{spec['label']} must be a valid HTTP(S) URL"
+    if spec.get("url_or_host") and value not in ("", None):
+        raw = str(value).strip()
+        if "://" in raw:
+            parsed = urlparse(raw)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                return f"{spec['label']} must be a valid HTTP(S) URL or a bare hostname"
+        elif "/" in raw or " " in raw:
+            return f"{spec['label']} must be a bare hostname (no spaces/slashes) or a full http(s):// URL"
     if spec.get("nonempty") and str(value).strip() == "":
         return f"{spec['label']} cannot be empty"
     return None

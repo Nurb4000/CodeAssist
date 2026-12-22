@@ -341,9 +341,10 @@ def _remote_test_vm_config(raw: dict) -> RemoteTestVMConfig:
 
 @dataclass
 class MusicGenConfig:
-    # Host/port of the external musicgen (ACE-Step) synthesis server. Defaults
-    # target a local instance; set host to the remote device's LAN IP in
-    # practice (see findings/musicgen-codeassist-integration-Findings.md).
+    # Base target for the external musicgen (ACE-Step) synthesis server.
+    # `host` may be a bare hostname (combined with `port` as http://host:port,
+    # legacy form) or a full base URL including scheme (preferred), e.g.
+    # "http://musicgen.local:3000" or "https://musicgen.example.com".
     # Runtime tool args (host/port) override these values.
     host: str = "localhost"
     port: int = 3000
