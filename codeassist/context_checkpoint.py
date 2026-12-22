@@ -58,15 +58,17 @@ def compute_history_fingerprint(history: list[dict]) -> str:
 
 
 def compute_config_fingerprint(system_prompt: str, config) -> str:
-    """Hash the prompt and settings that determine a transcript's contents.
+    """Hash the settings that determine a transcript's contents.
 
-    The compaction threshold and output reserve are intentionally absent: they
-    decide *when* to compact, not what a compacted transcript looks like, so
-    changing them must not throw away a usable checkpoint.
+    The system prompt is intentionally excluded: it is rebuilt on every
+    connection (date, instructions, skills, feature flags can drift) and the
+    stored transcript's system message is refreshed on restore, so prompt drift
+    must not invalidate an otherwise valid checkpoint. The compaction threshold
+    and output reserve are also absent: they decide *when* to compact, not what
+    a compacted transcript looks like.
     """
     compaction = config.compaction
     return hashlib.sha256(_canonical({
-        "system_prompt": system_prompt,
         "model": config.llm.model,
         "mode": compaction.mode,
         "tail_turns": compaction.tail_turns,

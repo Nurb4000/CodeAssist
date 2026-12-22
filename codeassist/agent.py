@@ -2406,7 +2406,7 @@ class Agent:
             elif compute_history_fingerprint(prefix) != row["history_fingerprint"]:
                 reason = "history changed since the checkpoint"
             elif compute_config_fingerprint(self.system_prompt, self.config) != row["config_fingerprint"]:
-                reason = "prompt or compaction settings changed"
+                reason = "compaction settings changed"
 
         if reason:
             log.info("Discarding stale context checkpoint for session %s: %s", self.session.id, reason)
@@ -2414,6 +2414,15 @@ class Agent:
             if invalidate:
                 await invalidate()
             return
+
+        # The system prompt is rebuilt on every connection (date/instructions/
+        # skills can drift). The checkpoint fingerprint intentionally ignores it,
+        # so refresh the stored system message to the current prompt instead of
+        # reusing a stale one or discarding a valid compacted transcript.
+        if transcript and transcript[0].get("role") == "system":
+            transcript[0] = {**transcript[0], "content": self.system_prompt}
+        else:
+            transcript.insert(0, {"role": "system", "content": self.system_prompt})
 
         self._working_messages = transcript
         self._working_history_len = covered

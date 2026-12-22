@@ -211,23 +211,62 @@ async def test_stale_checkpoint_is_discarded_when_history_changes():
 
 
 @pytest.mark.asyncio
-async def test_stale_checkpoint_is_discarded_when_prompt_changes():
+async def test_prompt_drift_restores_checkpoint_and_refreshes_system_prompt():
+    """System prompt is rebuilt per connection (date/instructions/skills drift).
+
+    That must NOT discard a valid compacted transcript; restore should keep the
+    summary/tail and refresh the system message to the current prompt.
+    """
     await init_db()
     session = await Session.create()
     history = await _seed(session)
     config = _config()
     covered = 2
-    hist_fp, _ = _fingerprints(config, history, covered)
+    hist_fp, cfg_fp = _fingerprints(config, history, covered)
+    transcript = [
+        {"role": "system", "content": "old prompt with yesterday date"},
+        {"role": "user", "content": "[Previous conversation summary]\nSaved summary"},
+        {"role": "assistant", "content": "tail answer"},
+    ]
     await session.save_context_checkpoint(
-        messages=[{"role": "system", "content": "old prompt"}],
+        messages=transcript,
+        summary_text="Saved summary",
+        covered_count=covered,
+        watermark_id=history[covered - 1]["id"],
+        history_fingerprint=hist_fp,
+        config_fingerprint=cfg_fp,
+    )
+
+    fresh = _agent(config, session, prompt="new prompt with today date")
+    await fresh._restore_context_checkpoint(history)
+
+    assert fresh._working_messages is not None
+    assert fresh._working_messages[0] == {"role": "system", "content": "new prompt with today date"}
+    assert fresh._working_messages[1]["content"].startswith("[Previous conversation summary]")
+    assert fresh._working_messages[2] == {"role": "assistant", "content": "tail answer"}
+    assert fresh._compaction_summary == "Saved summary"
+    assert await session.load_context_checkpoint() is not None, "valid checkpoint must not be deleted"
+
+
+@pytest.mark.asyncio
+async def test_compaction_config_change_discards_checkpoint():
+    await init_db()
+    session = await Session.create()
+    history = await _seed(session)
+    config = _config()
+    covered = 2
+    hist_fp, cfg_fp = _fingerprints(config, history, covered)
+    await session.save_context_checkpoint(
+        messages=[{"role": "system", "content": "Test prompt"}, {"role": "user", "content": "summary"}],
         summary_text="old",
         covered_count=covered,
         watermark_id=history[covered - 1]["id"],
         history_fingerprint=hist_fp,
-        config_fingerprint=compute_config_fingerprint("old prompt", config),
+        config_fingerprint=cfg_fp,
     )
 
-    fresh = _agent(config, session, prompt="new prompt")
+    config.compaction.tail_turns = 99  # semantic compaction-shape change
+    fresh = _agent(config, session)
     await fresh._restore_context_checkpoint(history)
 
     assert fresh._working_messages is None
@@ -326,6 +365,46 @@ async def test_manual_compact_on_fresh_agent_reuses_previous_summary():
 
     assert seen_previous[0] == ""
     assert seen_previous[1] == FILLED_SUMMARY
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_after_reconnect_with_prompt_drift_reuses_checkpoint():
+    """Real bug: manual compact saved, user leaves/reopens (new system prompt/date).
+
+    The fresh agent must restore the saved checkpoint (not discard it) and the
+    next manual compact must build on the existing summary, not the whole session.
+    """
+    await init_db()
+    session = await Session.create()
+    history = await _seed(session, turns=6)
+    config = _config()
+
+    seen_previous: list[str] = []
+
+    async def fake_summary(head_text, **kwargs):
+        seen_previous.append(kwargs.get("previous_summary") or "")
+        return FILLED_SUMMARY
+
+    with (
+        patch("codeassist.agent._summarize_head", new=fake_summary),
+        patch("codeassist.agent.effective_context_window", new=AsyncMock(return_value=8000)),
+    ):
+        first = _agent(config, session, prompt="system prompt day 1")
+        assert (await first.checkpoint_now())["saved"] is True
+
+        # Reconnect/reopen: a new Agent instance gets a rebuilt system prompt
+        # (date/instructions/skills can change). The checkpoint must still be
+        # restored so manual compact does not start over from the full session.
+        fresh = _agent(config, session, prompt="system prompt day 2")
+        result = await fresh.checkpoint_now()
+
+    assert result["saved"] is True
+    assert seen_previous == ["", FILLED_SUMMARY]
+    assert fresh._working_messages[0]["content"] == "system prompt day 2"
+    row = await session.load_context_checkpoint()
+    assert row is not None
+    assert row["summary_text"] == FILLED_SUMMARY
+    assert len(await session.get_messages()) == len(history)
 
 
 @pytest.mark.asyncio
